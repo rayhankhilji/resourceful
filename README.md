@@ -1,3 +1,5 @@
+<img src="brand/crow.svg" alt="" width="320" align="right">
+
 # Resourceful
 
 AI agents can do about 90% of what you ask. Resourceful is the other 10%: an open source toolbox
