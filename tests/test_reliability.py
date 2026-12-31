@@ -13,7 +13,7 @@ from conftest import picture
 from resourceful import health, net, registry
 from resourceful.cli import main
 from resourceful.registry import BLOCKED_EXIT, Blocked, Check, Resource, ResourceError, use
-from resourceful.resources import image_search, video
+from resourceful.resources import video
 
 
 @pytest.fixture
@@ -110,18 +110,6 @@ def test_refusals_are_respected_not_retried(monkeypatch, status):
     with pytest.raises(Blocked):
         net.fetch_page(http, "https://a.com")
     assert len(calls) == 1
-
-
-def test_image_search_falls_back_and_says_so(monkeypatch):
-    def hit(title):
-        return {"title": title, "page": "https://a.com", "image": "https://a.com/1.jpg",
-                "width": 900, "height": 600, "license": "by"}  # fmt: skip
-
-    monkeypatch.setattr(image_search, "_web", lambda q, n: [hit("Teams logo")] * 10)
-    monkeypatch.setattr(image_search, "_openverse", lambda q, n: [hit("Lighthouse")])
-    result = use("image_search", {"query": "lighthouse"})
-    assert [r["title"] for r in result["images"]] == ["Lighthouse"]
-    assert "open-licence libraries only" in result["warning"]
 
 
 def _check(site, expect, path="/a.jpg"):

@@ -8,7 +8,7 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from playwright.sync_api import Browser, Page, Playwright, sync_playwright
 from playwright.sync_api import Error as BrowserError
@@ -39,16 +39,31 @@ def _installed() -> Iterator[dict[str, str]]:
     yield {"channel": "msedge"}
 
 
+def _proxy() -> dict[str, dict[str, str]]:
+    """Chromium only reads HTTPS_PROXY by itself on Linux."""
+    address = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    if sys.platform.startswith("linux") or not address:
+        return {}
+    parts = urlsplit(address)
+    direct = os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or ""
+    proxy = {"server": f"{parts.scheme}://{parts.hostname}:{parts.port or 80}",
+             "bypass": ",".join(filter(None, ["localhost", "127.0.0.1", direct]))}  # fmt: skip
+    if parts.username:
+        proxy |= {"username": unquote(parts.username), "password": unquote(parts.password or "")}
+    return {"proxy": proxy}
+
+
 def _launch(playwright: Playwright) -> Browser:
+    proxy = _proxy()
     for options in _installed():
         try:
-            return playwright.chromium.launch(**options)
+            return playwright.chromium.launch(**options, **proxy)
         except BrowserError:
             continue
     if not os.environ.get("RESOURCEFUL_BROWSER"):
         install()
         try:
-            return playwright.chromium.launch()
+            return playwright.chromium.launch(**proxy)
         except BrowserError:
             pass
     raise NoBrowser(

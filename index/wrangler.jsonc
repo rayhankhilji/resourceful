@@ -1,0 +1,7 @@
+{
+  // The image index: static files only, so there is no code to run and nothing to pay per search.
+  "name": "resourceful-index",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./out" },
+  "routes": [{ "pattern": "index.resourceful.ink", "custom_domain": true }]
+}

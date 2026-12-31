@@ -122,8 +122,6 @@ All optional environment variables.
 | Variable | Purpose |
 |---|---|
 | `RESOURCEFUL_DIR` | Where files go. Default: `~/Downloads/resourceful` |
-| `SERPAPI_KEY` | Search Google Images, through [SerpApi](https://serpapi.com). Google has no API of its own for this |
-| `BRAVE_API_KEY` | Use the [Brave Search API](https://brave.com/search/api/) for web image search instead of free search engines |
 | `RESOURCEFUL_BROWSER` | Path to a Chromium-based browser, if you don't want the one found or downloaded for you |
 | `RESOURCEFUL_COOKIES` | Path to a `cookies.txt` from a signed-in browser, for sites that want a login. It holds your login, so treat it like a password |
 
@@ -140,11 +138,21 @@ uvx --from git+https://github.com/rayhankhilji/resourceful resourceful setup
 Some sites treat datacenter addresses with suspicion:
 
 - **YouTube** may ask for a sign-in on some videos, and **X** sometimes refuses. `RESOURCEFUL_COOKIES` is the setting for this.
-- **Free image search** sometimes returns unrelated pictures. Resourceful detects this and falls back
-  to open-licence libraries. `BRAVE_API_KEY` avoids it.
+- **Live image search** sometimes returns unrelated pictures. Resourceful spots this and relies on its
+  own image index, which never refuses anyone.
 - **The Wayback Machine** cuts off busy networks. `old_page` then looks in a second archive.
-- **Open-licence search** can lose Openverse and Wikimedia when many machines share an address. NASA and
-  the Art Institute of Chicago fill in.
+
+## How image search stays free and unlimited
+
+There is no search server to pay for or to run out. Resourceful has its own index of millions of
+images, published as small static files at index.resourceful.ink. A search downloads the few files
+its words need, and your machine does the matching. Your agent also searches the live web and
+opens the pages it finds, to catch what's new.
+
+The index combines [PD12M](https://huggingface.co/datasets/Spawning/PD12M), public domain images,
+with the best of [COYO-700M](https://huggingface.co/datasets/kakaobrain/coyo-700m), a crawl of the
+open web. The scripts in `index/` rebuild it. To host your own copy, set `RESOURCEFUL_INDEX` to
+its address.
 
 ## Add a resource
 
