@@ -3,9 +3,11 @@
 import argparse
 import json
 import os
+import shutil
 import sys
 
 from . import registry
+from .borrowed import catalogue
 
 
 def _parse_params(pairs: list[str]) -> dict:
@@ -19,11 +21,52 @@ def _parse_params(pairs: list[str]) -> dict:
 
 
 def _find(args) -> int:
-    for r in registry.find(" ".join(args.query)):
-        print(f"{r.name}\n  {r.summary}")
-        for name, prop in r.describe()["params"].items():
-            default = "required" if prop["required"] else f"default {prop.get('default')}"
-            print(f"    {name} ({default}): {prop.get('description', '')}")
+    for match in registry.find(" ".join(args.query)):
+        if isinstance(match, registry.Resource):
+            print(f"{match.name}\n  {match.summary}")
+            print("\n".join(f"    {p}" for p in match.describe()["params"].splitlines()))
+        else:
+            status = "added" if catalogue.is_allowed(match) else f"resourceful add {match.name}"
+            print(f"{match.name}\n  {match.about}\n    borrowed ({status})")
+    return 0
+
+
+def _borrowed(name: str) -> catalogue.Tool:
+    tool = catalogue.all_tools().get(name)
+    if not tool:
+        raise registry.ResourceError(f"There is no borrowed tool called {name!r}. Try: find")
+    return tool
+
+
+def _add(args) -> int:
+    from .borrowed import runner
+
+    try:
+        tool = _borrowed(args.name)
+        print(catalogue.question(tool))
+        if not args.yes and input("Allow? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("Not added.")
+            return 1
+        runner.install(tool)
+    except (registry.ResourceError, EOFError) as e:
+        print(f"error: {e or 'nobody answered. Add --yes to agree.'}", file=sys.stderr)
+        return 1
+    catalogue.allow(tool)
+    print(f"Added {tool.name}.")
+    if settings := [n for n in tool.settings if n not in os.environ]:
+        print(f"Settings it can read, if you set them: {', '.join(settings)}")
+    return 0
+
+
+def _remove(args) -> int:
+    try:
+        tool = _borrowed(args.name)
+    except registry.ResourceError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    catalogue.forget(tool)
+    shutil.rmtree(tool.folder, ignore_errors=True)
+    print(f"Removed {tool.name}.")
     return 0
 
 
@@ -56,7 +99,7 @@ def _check(args) -> int:
 
 
 def _setup(args) -> int:
-    from . import browser, speech
+    from .lib import browser, speech
 
     print("Browser...", flush=True)
     with browser.new_page() as page:
@@ -99,6 +142,15 @@ def main(argv: list[str] | None = None) -> int:
     use.add_argument("--json", help="params as one JSON object")
     use.add_argument("--dir", help="where files go, instead of RESOURCEFUL_DIR")
     use.set_defaults(run=_use)
+
+    add = commands.add_parser("add", help="allow a borrowed tool to run on this computer")
+    add.add_argument("name")
+    add.add_argument("--yes", action="store_true", help="agree without being asked")
+    add.set_defaults(run=_add)
+
+    remove = commands.add_parser("remove", help="delete a borrowed tool")
+    remove.add_argument("name")
+    remove.set_defaults(run=_remove)
 
     check = commands.add_parser("check", help="test resources against the real websites")
     check.add_argument("names", nargs="*", help="only these resources")

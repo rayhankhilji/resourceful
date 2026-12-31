@@ -5,5 +5,5 @@ __pycache__/
 .ruff_cache/
 dist/
 .wrangler/
-index/out
-index/co/
+scripts/index/out
+scripts/index/co/

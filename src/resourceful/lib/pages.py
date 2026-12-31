@@ -3,12 +3,14 @@
 from dataclasses import dataclass
 
 import httpx
-import trafilatura
 from bs4 import BeautifulSoup
 
+from ..registry import ResourceError
 from .browser import NoBrowser, new_page, visit
+from .lazy import Lazy
 from .net import fetch_page
-from .registry import ResourceError
+
+trafilatura = Lazy("trafilatura")
 
 # Less text than this usually means the real content arrives with JavaScript.
 THIN = 400

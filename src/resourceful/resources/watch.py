@@ -9,16 +9,18 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import imageio_ffmpeg
-import yt_dlp
 from PIL import Image
 from pydantic import Field
 
-from .. import speech
-from ..images import contact_sheet
-from ..net import new_folder, slug, web_url
-from ..pages import INLINE_LIMIT
+from ..lib import speech
+from ..lib.images import contact_sheet
+from ..lib.lazy import Lazy
+from ..lib.net import new_folder, slug, web_url
+from ..lib.pages import INLINE_LIMIT
 from ..registry import Check, ResourceError, resource
 from .video import ZOO, base_options, download_video, explain, media_length
+
+yt_dlp = Lazy("yt_dlp")
 
 Segments = list[tuple[float, str]]
 FORMATS = ("json3", "vtt", "srt")

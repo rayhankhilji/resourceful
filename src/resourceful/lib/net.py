@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .registry import Blocked, ResourceError, network_policy
+from ..registry import Blocked, ResourceError, network_policy
 
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
@@ -16,10 +16,10 @@ USER_AGENT = (
 )
 
 
-def client(**kwargs) -> httpx.Client:
+def client(timeout: float = 20, **kwargs) -> httpx.Client:
     headers = {"User-Agent": USER_AGENT, "Accept-Language": "en-US,en;q=0.9"}
     headers.update(kwargs.pop("headers", {}))
-    return httpx.Client(follow_redirects=True, timeout=20, headers=headers, **kwargs)
+    return httpx.Client(follow_redirects=True, timeout=timeout, headers=headers, **kwargs)
 
 
 def web_url(url: str) -> str:

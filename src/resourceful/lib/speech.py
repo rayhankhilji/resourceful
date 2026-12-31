@@ -5,7 +5,7 @@ from pathlib import Path
 
 import imageio_ffmpeg
 
-from .registry import ResourceError
+from ..registry import ResourceError
 
 MODELS = {"fast": "base", "best": "small"}
 

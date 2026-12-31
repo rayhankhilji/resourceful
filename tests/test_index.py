@@ -6,7 +6,7 @@ import zlib
 import numpy as np
 import pytest
 
-from resourceful import index
+from resourceful.lib import index
 from resourceful.registry import ResourceError
 from resourceful.resources import image_search
 
@@ -70,6 +70,6 @@ def test_pages_about_the_subject_are_opened_and_read(site, monkeypatch):
         {"href": f"{site.url}/gone", "title": ""},
     ]
     fake = type("Fake", (), {"text": lambda self, q, max_results: hits})
-    monkeypatch.setattr(image_search, "DDGS", fake)
+    monkeypatch.setattr("ddgs.DDGS", fake)
     found = image_search._pages("snowy owl", 9)
     assert [r["image"].rsplit("/", 1)[1] for r in found] == ["owl.jpg", "snowy-owl-2.jpg"]

@@ -13,13 +13,15 @@ from urllib.robotparser import RobotFileParser
 import httpx
 from bs4 import BeautifulSoup
 from PIL import Image
-from playwright.sync_api import Error as BrowserError
 from pydantic import Field
 
-from ..browser import NoBrowser, new_page, visit
-from ..net import client, discard_if_empty, fetch, new_folder, slug, web_url
-from ..pages import INLINE_LIMIT, THIN, Text, read, read_rendered, read_static
+from ..lib.browser import NoBrowser, new_page, visit
+from ..lib.lazy import Lazy
+from ..lib.net import client, discard_if_empty, fetch, new_folder, slug, web_url
+from ..lib.pages import INLINE_LIMIT, THIN, Text, read, read_rendered, read_static
 from ..registry import Blocked, Check, ResourceError, resource
+
+playwright = Lazy("playwright.sync_api")
 
 # Sites deserve to know when a program is walking through them.
 CRAWLER = "Mozilla/5.0 (compatible; site-reader/0.2)"
@@ -154,7 +156,7 @@ def crawl(
                             time.sleep(delay)
                         try:
                             take(read_rendered(page, queue.pop(0)))
-                        except (ResourceError, BrowserError):
+                        except (ResourceError, playwright.Error):
                             counts["unreadable"] += 1
                         if not visited:
                             add(_sitemap(http, sitemaps, pages * 3))

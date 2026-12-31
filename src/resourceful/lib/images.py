@@ -13,9 +13,9 @@ from urllib.parse import urlsplit
 import httpx
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
+from ..registry import ResourceError
 from .net import REFUSALS, client, discard_if_empty, fetch, slug
 from .originals import originals
-from .registry import ResourceError
 
 MAX_BYTES = 30_000_000
 SHEET_LIMIT = 48

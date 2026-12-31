@@ -4,13 +4,15 @@ import re
 from typing import Annotated, Any
 
 import httpx
-from ddgs import DDGS
-from ddgs.exceptions import DDGSException
 from pydantic import Field
 
-from ..images import save_images
-from ..net import REFUSALS, client, fetch, new_folder
+from ..lib.images import save_images
+from ..lib.lazy import Lazy
+from ..lib.net import REFUSALS, client, fetch, new_folder
 from ..registry import Blocked, Check, ResourceError, resource
+
+ddgs = Lazy("ddgs")
+ddgs_errors = Lazy("ddgs.exceptions")
 
 
 def _apple(http: httpx.Client, url: str, **params) -> dict[str, Any]:
@@ -30,8 +32,8 @@ def _search(http: httpx.Client, app: str, country: str) -> dict[str, Any]:
                       limit=5, country=country)  # fmt: skip
     except Blocked:
         try:
-            pages = DDGS().text(f"{app} app site:apps.apple.com", max_results=10)
-        except DDGSException:
+            pages = ddgs.DDGS().text(f"{app} app site:apps.apple.com", max_results=10)
+        except ddgs_errors.DDGSException:
             pages = []
         ids = [m[1] for p in pages if app.lower() in p["title"].lower()
                and (m := re.search(r"apps\.apple\.com/.*/id(\d+)", p["href"]))]  # fmt: skip

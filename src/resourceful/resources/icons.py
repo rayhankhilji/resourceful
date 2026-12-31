@@ -6,12 +6,14 @@ from html import escape
 from typing import Annotated, Any
 
 import httpx
-from playwright.sync_api import Error as BrowserError
 from pydantic import Field
 
-from ..browser import new_page
-from ..net import client, fetch, new_folder
+from ..lib.browser import new_page
+from ..lib.lazy import Lazy
+from ..lib.net import client, fetch, new_folder
 from ..registry import Check, ResourceError, resource
+
+playwright = Lazy("playwright.sync_api")
 
 API = "https://api.iconify.design"
 
@@ -75,6 +77,6 @@ def find_icons(
     try:
         _picture(svgs, target / "preview.png")
         result["preview"] = str(target / "preview.png")
-    except (ResourceError, BrowserError) as e:
+    except (ResourceError, playwright.Error) as e:
         result["warning"] = f"No preview picture: {escape(str(e))}"
     return result

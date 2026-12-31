@@ -32,14 +32,17 @@ def test_find_puts_the_right_resource_near_the_top(query, expected):
 def test_every_resource_is_documented():
     for r in registry.all_resources().values():
         assert r.summary
-        for name, prop in r.describe()["params"].items():
+        for name, prop in r.params.model_json_schema()["properties"].items():
             assert prop.get("description"), f"{r.name}.{name} has no description"
+        assert not r.params.model_json_schema()["properties"].keys() - {
+            line.split(":")[0].rstrip("?") for line in r.describe()["params"].splitlines()
+        }
 
 
 def test_bad_params_say_what_is_accepted():
     with pytest.raises(ResourceError, match="Accepted params: url, max_height"):
         use("download_video", {"link": "https://x.com"})
-    with pytest.raises(ResourceError, match="Available: .*brand_kit"):
+    with pytest.raises(ResourceError, match="Call find"):
         use("nope")
 
 
@@ -251,4 +254,4 @@ def test_mcp_round_trip(site):
     assert "brand_kit" in found.content[0].text
     assert [c.type for c in used.content] == ["text", "image"]
     assert failed.is_error
-    assert "Available:" in failed.content[0].text
+    assert "Call find" in failed.content[0].text

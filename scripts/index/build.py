@@ -1,7 +1,7 @@
-"""Build the image index that `resourceful.index` searches.
+"""Build the image index that `resourceful.lib.index` searches.
 
-    python index/harvest.py                    # filtered rows of COYO-700M into co/
-    python index/build.py PD12M_DIR CO_DIR OUT
+    python scripts/index/harvest.py                    # filtered rows of COYO-700M into co/
+    python scripts/index/build.py PD12M_DIR CO_DIR OUT
 
 PD12M (12 million public domain images, CDLA-Permissive-2.0) is all permanently hosted. COYO-700M
 (CC-BY-4.0, a crawl of the open web) is cut down to large, well-composed, unwatermarked images that
@@ -21,7 +21,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
-from resourceful.index import BLOCK, PUBLIC_DOMAIN, SHARDS, key, pack_shard, words
+from resourceful.lib.index import BLOCK, PUBLIC_DOMAIN, SHARDS, key, pack_shard, words
 
 PREFIX = re.compile(
     r"^(the|this|an?)\s+(\w+[- ]){0,3}?(image|photo|photograph|picture)s?\s+"

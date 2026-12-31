@@ -1,9 +1,9 @@
 """The catalogue: register a function once and it works in both MCP and the CLI."""
 
+import functools
 import importlib
 import inspect
 import pkgutil
-import re
 import sys
 import traceback
 from collections.abc import Callable
@@ -13,6 +13,9 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, ValidationError, create_model
 
+from . import search
+from .borrowed import catalogue
+
 
 class ResourceError(Exception):
     """Something the agent should read and act on, so the message must say what to do next."""
@@ -20,6 +23,17 @@ class ResourceError(Exception):
 
 class Blocked(ResourceError):
     """The site answered, and said no: a login wall, a rate limit, a bot check."""
+
+
+class NotAllowed(ResourceError):
+    """A borrowed tool the user hasn't agreed to yet."""
+
+    def __init__(self, tool: "catalogue.Tool"):
+        self.tool = tool
+        super().__init__(
+            f"{tool.name} is someone else's program, so the user has to agree before it runs here. "
+            f"Tell them what it is ({tool.source}) and ask them to run: resourceful add {tool.name}"
+        )
 
 
 BLOCKED_EXIT = 3
@@ -58,13 +72,7 @@ class Resource:
         return self.description.split("\n\n")[0].replace("\n", " ")
 
     def describe(self) -> dict[str, Any]:
-        schema = self.params.model_json_schema()
-        required = schema.get("required", [])
-        params = {}
-        for name, prop in schema.get("properties", {}).items():
-            prop.pop("title", None)
-            params[name] = {**prop, "required": name in required}
-        return {"name": self.name, "description": self.description, "params": params}
+        return {"name": self.name, "does": self.summary, "params": describe_params(self.params)}
 
 
 _resources: dict[str, Resource] = {}
@@ -106,38 +114,76 @@ def all_resources() -> dict[str, Resource]:
     return dict(sorted(_resources.items()))
 
 
-_STOPWORDS = frozenset(
-    {"a", "an", "and", "any", "for", "from", "get", "i", "in", "is", "it", "me", "my", "need"}
-    | {"of", "on", "or", "the", "to", "want", "with", "find", "show", "please", "can", "you"}
-)
+def describe_params(params: type[BaseModel]) -> str:
+    """`url, folder?: where to save` instead of a page of JSON schema."""
+    schema = params.model_json_schema()
+    required = schema.get("required", [])
+    parts = []
+    for name, prop in schema.get("properties", {}).items():
+        options = [prop, *prop.get("anyOf", [])]
+        choices = next((o["enum"] for o in options if o.get("enum")), None)
+        kinds = [o["type"] for o in options if o.get("type") not in (None, "null", "string")]
+        note = "|".join(map(str, choices)) if choices else "|".join(kinds)
+        about = f"{prop.get('description', '')}{f' ({note})' if note else ''}"
+        default = prop.get("default")
+        about += f", default {default}" if default not in (None, "", []) else ""
+        parts.append(f"{name}{'' if name in required else '?'}: {about}")
+    return "\n".join(parts)
 
 
-def _words(text: str) -> set[str]:
-    found = re.findall(r"[a-z0-9]+", text.lower())
-    return {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in found} - _STOPWORDS
+@functools.cache
+def _index() -> search.Index:
+    ours = [
+        (r.name, [(4, r.name.replace("_", " ")), (3, " ".join(r.tags)), (1.5, r.description)], 2.2)
+        for r in all_resources().values()
+    ]
+    borrowed = [
+        (t.name, [(4, t.name.replace("mcp", " ").replace("server", " ")), (3, t.about), (1, t.category),
+                  (0.8, " ".join(t.advertises).replace("_", " "))], 1)
+        for t in catalogue.all_tools().values()
+    ]  # fmt: skip
+    return search.build(ours + borrowed)
 
 
-def find(query: str = "", limit: int = 5) -> list[Resource]:
-    """Best matches first. An empty query returns everything."""
-    wanted = _words(query)
-    if not wanted:
+def find(query: str = "", limit: int = 5) -> list[Resource | catalogue.Tool]:
+    """Best matches first, ours and borrowed. An empty query returns all of ours."""
+    if not search.words(query):
         return list(all_resources().values())
-    scored = []
-    for r in all_resources().values():
-        score = (
-            4 * len(wanted & _words(r.name.replace("_", " ")))
-            + 3 * len(wanted & _words(" ".join(r.tags)))
-            + len(wanted & _words(r.description))
-        )
-        if score:
-            scored.append((-score, r.name, r))
-    return [r for _, _, r in sorted(scored)[:limit]]
+    everything = all_resources() | catalogue.all_tools()
+    if query.strip() in everything:
+        return [everything[query.strip()]]
+    return [everything[name] for name in _index().find(query, limit)]
+
+
+def borrowed(name: str) -> tuple[catalogue.Tool, str | None] | None:
+    """`tavily-mcp` or `tavily-mcp/search`. Names like `@scope/name` have a slash of their own."""
+    tools = catalogue.all_tools()
+    if name in tools:
+        return tools[name], None
+    tool, _, function = name.rpartition("/")
+    return (tools[tool], function) if tool in tools else None
+
+
+def _use_borrowed(tool: catalogue.Tool, function: str | None, params: dict) -> dict[str, Any]:
+    from .borrowed import runner
+
+    if not catalogue.is_allowed(tool):
+        raise NotAllowed(tool)
+    if function:
+        return runner.call(tool, function, params)
+    offers = runner.functions(tool)
+    return {
+        "next": f"Call use with name {tool.name}/FUNCTION and its params. ? means optional.",
+        "functions": "\n".join(runner.summary(f) for f in offers),
+    }
 
 
 def use(name: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
     found = all_resources().get(name)
     if not found:
-        raise ResourceError(f"No resource called {name!r}. Available: {', '.join(all_resources())}")
+        if match := borrowed(name):
+            return _use_borrowed(*match, params or {})
+        raise ResourceError(f"No resource called {name!r}. Call find to see what there is.")
     try:
         valid = found.params(**(params or {}))
     except ValidationError as e:

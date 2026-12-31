@@ -1,5 +1,7 @@
 """A real browser, for pages that only exist once their JavaScript has run."""
 
+from __future__ import annotations
+
 import os
 import re
 import shutil
@@ -8,14 +10,17 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlsplit
 
-from playwright.sync_api import Browser, Page, Playwright, sync_playwright
-from playwright.sync_api import Error as BrowserError
-from playwright.sync_api import TimeoutError as BrowserTimeout
-
+from ..registry import Blocked, ResourceError, network_policy
+from .lazy import Lazy
 from .net import REFUSALS
-from .registry import Blocked, ResourceError, network_policy
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Browser, Page, Playwright
+
+playwright = Lazy("playwright.sync_api")
 
 CHALLENGE = re.compile(
     r"^(just a moment|attention required|access denied|verify you are human)", re.IGNORECASE
@@ -53,18 +58,18 @@ def _proxy() -> dict[str, dict[str, str]]:
     return {"proxy": proxy}
 
 
-def _launch(playwright: Playwright) -> Browser:
+def _launch(driver: Playwright) -> Browser:
     proxy = _proxy()
     for options in _installed():
         try:
-            return playwright.chromium.launch(**options, **proxy)
-        except BrowserError:
+            return driver.chromium.launch(**options, **proxy)
+        except playwright.Error:
             continue
     if not os.environ.get("RESOURCEFUL_BROWSER"):
         install()
         try:
-            return playwright.chromium.launch(**proxy)
-        except BrowserError:
+            return driver.chromium.launch(**proxy)
+        except playwright.Error:
             pass
     raise NoBrowser(
         "This needs a browser and none would start. Install Chrome, or set RESOURCEFUL_BROWSER to "
@@ -81,8 +86,8 @@ def install() -> None:
 
 @contextmanager
 def new_page(width: int = 1280, height: int = 800, **context) -> Iterator[Page]:
-    with sync_playwright() as playwright:
-        browser = _launch(playwright)
+    with playwright.sync_playwright() as driver:
+        browser = _launch(driver)
         try:
             yield browser.new_context(
                 viewport={"width": width, "height": height}, locale="en-US", **context
@@ -95,9 +100,9 @@ def visit(page: Page, url: str, scroll: bool = False) -> None:
     """Open a URL and wait for it to settle. `scroll` wakes up lazily loaded content."""
     try:
         response = page.goto(url, wait_until="domcontentloaded", timeout=30_000)
-    except BrowserTimeout:
+    except playwright.TimeoutError:
         raise ResourceError(f"{url} took more than 30 seconds to load") from None
-    except BrowserError as e:
+    except playwright.Error as e:
         if "Download is starting" in e.message:
             raise ResourceError(f"{url} is a file to download, not a page") from None
         if "ERR_TUNNEL_CONNECTION_FAILED" in e.message:
@@ -128,5 +133,5 @@ def settle(page: Page) -> None:
     """Wait for the network to go quiet, but not forever: some pages never stop talking."""
     try:
         page.wait_for_load_state("networkidle", timeout=5_000)
-    except BrowserTimeout:
+    except playwright.TimeoutError:
         pass

@@ -10,12 +10,14 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
-from playwright.sync_api import Error as BrowserError
 from pydantic import Field
 
-from ..browser import new_page, visit
-from ..net import client, fetch, fetch_page, new_folder, web_url
+from ..lib.browser import new_page, visit
+from ..lib.lazy import Lazy
+from ..lib.net import client, fetch, fetch_page, new_folder, web_url
 from ..registry import Check, ResourceError, resource
+
+playwright = Lazy("playwright.sync_api")
 
 SOCIALS = ("x.com", "twitter.com", "linkedin.com", "instagram.com", "facebook.com", "youtube.com",
            "tiktok.com", "github.com", "discord.gg", "discord.com", "threads.net")  # fmt: skip
@@ -108,7 +110,7 @@ def page_images(
                     image = found.setdefault(seen["src"], known)
                     if seen["width"]:
                         image |= {"width": seen["width"], "height": seen["height"]}
-    except (ResourceError, BrowserError) as e:
+    except (ResourceError, playwright.Error) as e:
         warning = {"warning": f"Images added by JavaScript may be missing: {e}"}
     if not found:
         raise ResourceError(f"There are no images on {url}.")
@@ -291,7 +293,7 @@ def brand_kit(
                 in_use = tab.evaluate(IN_USE)
                 tab.screenshot(path=target / "homepage.jpg", type="jpeg", quality=80)
                 preview = {"preview": str(target / "homepage.jpg")}
-        except (ResourceError, BrowserError) as e:
+        except (ResourceError, playwright.Error) as e:
             warning = {"warning": f"The page could not be opened in a browser: {e}"}
 
         logos, seen = [], set()
