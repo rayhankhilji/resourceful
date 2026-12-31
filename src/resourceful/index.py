@@ -15,7 +15,6 @@ import os
 import re
 import unicodedata
 import zlib
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -233,24 +232,31 @@ def search(query: str, count: int, public_domain: bool = False) -> list[dict[str
             return []
         images, at = np.unique(np.concatenate(lists), return_inverse=True)
         score = np.bincount(at, np.repeat(weights, [len(n) for n in lists]))
-        images = images[score >= score.max() * 0.999]
         public = json.loads(_get(http, "meta.json") or b"{}").get("public_domain", 0)
-        if len(images) < count and len(asked) > 1:
-            # Too few have every word, so let in those missing the least telling one.
-            every = np.unique(np.concatenate(lists))
-            images = every[np.argsort(-score, kind="stable")[: count * 3]]
+        if public_domain:
+            images, score = images[images < public], score[images < public]
+        if not len(images):
+            return []
+        # An image with every word is worth far more than any number with most of them.
+        full = score >= score.max() * 0.999
+        worth = np.where(full, 1000.0, 0.0)
+        if full.sum() < count and len(asked) > 1:
+            worth[np.argsort(-score, kind="stable")[: full.sum() + count * 3]] += 1
         # Blocks hold similar subjects, so the ones with most matches are most on topic.
-        size, blocks = max(8, count // 5), []
-        for half in (images[images < public], images[images >= public]):
-            if public_domain and len(half) and half[0] >= public:
-                continue
-            blocks += Counter((half // BLOCK).tolist()).most_common(size)
+        blocks = []
+        for half in (images < public, images >= public):
+            total = np.bincount(images[half] // BLOCK, worth[half]) if half.any() else np.zeros(1)
+            best = np.argsort(-total, kind="stable")[: max(8, count // 5)]
+            blocks += best[total[best] > 0].tolist()
         lines = []
-        for block in pool.map(lambda b: _get(http, f"images/{b[0]}.bin"), blocks):
+        for block in pool.map(lambda b: _get(http, f"images/{b}.bin"), blocks):
             lines += zlib.decompress(block).decode().split("\n") if block else []
     results = sorted((_score(asked, line) for line in lines if line), key=lambda r: -r[0])
     best = results[0][1]["found"] if results else 0
-    good = [r for _, r in results if r.pop("found") >= max(best * 0.99, 0.5)]
+    good = [r for _, r in results if r["found"] >= best - 0.01]
+    if len(good) < count and len(asked) > 2:
+        # Too few have everything, so let in those missing one word.
+        good += [r for _, r in results if best - 1.01 / len(asked) <= r["found"] < best - 0.01]
     if public_domain:
         good = [r for r in good if r["license"] == "public domain"]
-    return good[:count]
+    return [{k: v for k, v in r.items() if k != "found"} for r in good[:count]]
