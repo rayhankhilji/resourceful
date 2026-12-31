@@ -12,7 +12,7 @@ import yt_dlp
 from pydantic import Field
 
 from ..net import discard_if_empty, new_folder, web_url
-from ..registry import Blocked, Check, ResourceError, resource
+from ..registry import Blocked, Check, ResourceError, network_policy, resource
 
 YOUTUBE = ("youtube.com", "youtu.be", "youtube-nocookie.com")
 SINGLE_VIDEO_PATHS = ("/watch", "/shorts/", "/live/", "/embed/", "/v/", "/clip/")
@@ -44,6 +44,11 @@ def base_options() -> dict[str, Any]:
 
 def explain(error: Exception) -> ResourceError:
     message = str(error).removeprefix("ERROR: ")
+    if re.search(
+        r"[Tt]unnel connection failed: 40[37]|CONNECT tunnel failed, response 40[37]", message
+    ):
+        site = re.match(r"\[([^\]:]+)", message)
+        return network_policy(site[1] if site else "this site")
     if "not a bot" in message:
         return Blocked(
             "YouTube wants a signed-in account for this video from this network. This is common "

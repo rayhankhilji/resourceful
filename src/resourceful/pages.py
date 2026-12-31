@@ -47,8 +47,8 @@ def _text(html: str, url: str, rendered: bool) -> Text:
     return Text(url, title, markdown, html, rendered)
 
 
-def read_static(http: httpx.Client, url: str) -> Text:
-    response = fetch_page(http, url)
+def read_static(http: httpx.Client, url: str, attempts: int = 3) -> Text:
+    response = fetch_page(http, url, attempts)
     kind = response.headers.get("content-type", "text/html").split(";")[0].strip()
     if kind in ("text/html", "application/xhtml+xml"):
         return _text(response.text, str(response.url), rendered=False)

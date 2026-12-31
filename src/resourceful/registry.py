@@ -25,6 +25,16 @@ class Blocked(ResourceError):
 BLOCKED_EXIT = 3
 
 
+def network_policy(host: str) -> Blocked:
+    """This machine sits behind a proxy that doesn't allow the site. Common in cloud sessions."""
+    return Blocked(
+        f"This machine's network settings don't allow {host}. The site itself was never reached. "
+        "In Claude Code on the web, the user can fix this for good: edit the cloud environment and "
+        "set Network access to Full, or add the site to its allowed domains. Don't look for a way "
+        "around it; tell the user."
+    )
+
+
 @dataclass(frozen=True)
 class Check:
     """A real call and what a good answer looks like. `resourceful check` runs these."""

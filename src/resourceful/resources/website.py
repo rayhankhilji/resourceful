@@ -49,25 +49,11 @@ def _meta(soup: BeautifulSoup, *names: str) -> str | None:
     return None
 
 
-@resource("scrape", "picture", "photo", "extract", "url", "site", "gallery", checks=[
-    Check("news site", {"url": "https://www.theverge.com"}, lambda r: r["count"] >= 20),
-    Check("Wikipedia", {"url": "https://en.wikipedia.org/wiki/Lighthouse"},
-          lambda r: any("ighthouse" in i["image"] for i in r["images"])),
-])  # fmt: skip
-def page_images(
-    url: Annotated[str, Field(description="Any web page")],
-) -> dict[str, Any]:
-    """List every image on a web page at its largest size, including ones hidden in the markup.
-
-    Covers responsive and lazy-loaded images, backgrounds, icons, video posters and social cards.
-    Pass the ones you want to collect_images as `urls` to save them. Uses a real browser, so
-    images added by JavaScript are found too.
-    """
-    with client() as http:
-        page = fetch_page(http, web_url(url))
-    soup = BeautifulSoup(page.content, "html.parser")
+def images_in(html: bytes | str, url: str) -> dict[str, dict[str, Any]]:
+    """Every image a page's markup mentions, by link."""
+    soup = BeautifulSoup(html, "html.parser")
     base_tag = soup.find("base", href=True)
-    base = urljoin(str(page.url), base_tag["href"]) if base_tag else str(page.url)
+    base = urljoin(url, base_tag["href"]) if base_tag else url
     found: dict[str, dict[str, Any]] = {}
 
     def add(src: str | None, kind: str, alt: str = ""):
@@ -83,6 +69,8 @@ def page_images(
         srcset = tag.get("srcset") or tag.get("data-srcset")
         src = (_largest(srcset) if srcset else None) or tag.get("data-src") or tag.get("src")
         add(src, "image", tag.get("alt", ""))
+    for tag in soup.find_all("a", href=re.compile(r"\.(jpe?g|png|webp|gif|avif)$", re.IGNORECASE)):
+        add(tag["href"], "linked", tag.get("title") or "")
     for tag in soup.find_all("video", poster=True):
         add(tag["poster"], "video poster")
     for tag in soup.find_all(style=re.compile(r"url\(")):
@@ -90,14 +78,36 @@ def page_images(
             add(src, "background")
     for tag in soup.find_all("link", rel=re.compile("icon"), href=True):
         add(tag["href"], "icon")
+    return found
+
+
+@resource("scrape", "picture", "photo", "extract", "url", "site", "gallery", checks=[
+    Check("news site", {"url": "https://www.theverge.com"}, lambda r: r["count"] >= 20),
+    Check("Wikipedia", {"url": "https://en.wikipedia.org/wiki/Lighthouse"},
+          lambda r: any("ighthouse" in i["image"] for i in r["images"])),
+])  # fmt: skip
+def page_images(
+    url: Annotated[str, Field(description="Any web page")],
+) -> dict[str, Any]:
+    """List every image on a web page, including ones hidden in the markup, without downloading.
+
+    Covers responsive and lazy-loaded images, backgrounds, icons, video posters and social cards.
+    Uses a real browser, so images added by JavaScript are found too. To save them, use
+    download_images.
+    """
+    with client() as http:
+        page = fetch_page(http, web_url(url))
+    found = images_in(page.content, str(page.url))
     warning = {}
     try:
         with new_page() as tab:
             visit(tab, str(page.url), scroll=True)
-            for image in tab.evaluate(SEEN_IMAGES):
-                add(image["src"], image["kind"], image["alt"])
-                if image["width"] and image["src"] in found:
-                    found[image["src"]] |= {"width": image["width"], "height": image["height"]}
+            for seen in tab.evaluate(SEEN_IMAGES):
+                if seen["src"].startswith("http"):
+                    known = {"image": seen["src"], "kind": seen["kind"], "alt": seen["alt"]}
+                    image = found.setdefault(seen["src"], known)
+                    if seen["width"]:
+                        image |= {"width": seen["width"], "height": seen["height"]}
     except (ResourceError, BrowserError) as e:
         warning = {"warning": f"Images added by JavaScript may be missing: {e}"}
     if not found:

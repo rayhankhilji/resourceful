@@ -74,7 +74,7 @@ def test_repeat_runs_never_overwrite(site):
 
 def test_collect_needs_exactly_one_input():
     for params in ({}, {"query": "cat", "urls": ["https://a.com/b.jpg"]}):
-        with pytest.raises(ResourceError, match="either query or urls"):
+        with pytest.raises(ResourceError, match="exactly one of"):
             use("collect_images", params)
 
 
@@ -86,6 +86,8 @@ def _hit(title):
 def test_unrelated_search_results_are_an_error(monkeypatch):
     junk = ["Weather in Georgia", "Teams logo"] * 10
     monkeypatch.setattr(image_search, "_web", lambda q, n: [_hit(t) for t in junk])
+    for library in ("_openverse", "_commons", "_nasa", "_art_institute"):
+        monkeypatch.setattr(image_search, library, lambda q, n: [])
     with pytest.raises(ResourceError, match="unrelated pictures"):
         use("image_search", {"query": "vintage synthesizer"})
 
@@ -220,7 +222,7 @@ def test_srcset_picks_the_largest():
 
 def test_cli(capsys):
     assert main(["use", "collect_images"]) == 1
-    assert "either query or urls" in capsys.readouterr().err
+    assert "exactly one of" in capsys.readouterr().err
     assert main(["find", "logo"]) == 0
     assert "brand_kit" in capsys.readouterr().out
 

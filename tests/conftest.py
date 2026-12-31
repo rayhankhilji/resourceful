@@ -46,4 +46,5 @@ def site():
 def sandbox(tmp_path, monkeypatch):
     monkeypatch.setenv("RESOURCEFUL_DIR", str(tmp_path / "out"))
     monkeypatch.delenv("BRAVE_API_KEY", raising=False)
+    monkeypatch.delenv("SERPAPI_KEY", raising=False)
     monkeypatch.delenv("RESOURCEFUL_COOKIES", raising=False)

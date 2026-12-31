@@ -142,11 +142,22 @@ def test_old_page(monkeypatch):
     assert "iPhone" in result["text"]
 
     _fake(monkeypatch, read_web, {"available": found, "id_": httpx.ConnectError("reset")})
-    with pytest.raises(Blocked, match=r"copy from 2007-06-30 at https://web\.archive\.org"):
+    with pytest.raises(Blocked, match=r"has a copy at https://web\.archive\.org"):
         use("old_page", {"url": "apple.com", "when": "2007"})
 
+    line = {"timestamp": "20080215030228", "url": "http://apple.com/", "mime": "text/html",
+            "status": "200"}  # fmt: skip
+    _fake(monkeypatch, read_web, {
+        "available": found, "web.archive.org": httpx.ConnectError("reset"),
+        "arquivo.pt/wayback/cdx": httpx.Response(200, text=json.dumps(line)),
+        "20080215030228id_": page,
+    })  # fmt: skip
+    result = use("old_page", {"url": "apple.com", "when": "2007"})
+    assert result["captured"] == "2008-02-15"
+    assert result["archive_url"].startswith("https://arquivo.pt/")
+
     _fake(monkeypatch, read_web, {"available": httpx.Response(200, json={})})
-    with pytest.raises(ResourceError, match="no copy"):
+    with pytest.raises(ResourceError, match="No web archive"):
         use("old_page", {"url": "apple.com", "when": "2007"})
 
 

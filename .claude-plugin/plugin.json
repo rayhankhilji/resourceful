@@ -1,0 +1,14 @@
+{
+  "name": "resourceful",
+  "version": "0.3.0",
+  "description": "The 10% your agent can't do alone: watch videos, read any page, find images and icons, take screenshots, and more.",
+  "homepage": "https://resourceful.ink",
+  "repository": "https://github.com/rayhankhilji/resourceful",
+  "license": "MIT",
+  "mcpServers": {
+    "resourceful": {
+      "command": "uvx",
+      "args": ["-q", "--from", "${CLAUDE_PLUGIN_ROOT}", "resourceful", "mcp"]
+    }
+  }
+}

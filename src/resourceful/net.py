@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .registry import Blocked, ResourceError
+from .registry import Blocked, ResourceError, network_policy
 
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
@@ -50,6 +50,11 @@ def fetch(
         except httpx.HTTPStatusError as e:
             if e.response.status_code not in TEMPORARY or attempt == attempts:
                 raise
+        except httpx.ProxyError as e:
+            if re.match(r"40[37]\b", str(e)):
+                raise network_policy(urlsplit(url).hostname or url) from None
+            if attempt == attempts:
+                raise
         except httpx.TransportError:
             if attempt == attempts:
                 raise
@@ -71,9 +76,9 @@ def _fetch_once(http: httpx.Client, url: str, max_bytes: int, **kwargs) -> httpx
     )
 
 
-def fetch_page(http: httpx.Client, url: str) -> httpx.Response:
+def fetch_page(http: httpx.Client, url: str, attempts: int = 3) -> httpx.Response:
     try:
-        return fetch(http, url, 15_000_000)
+        return fetch(http, url, 15_000_000, attempts)
     except httpx.HTTPStatusError as e:
         code = e.response.status_code
         if code in REFUSALS:

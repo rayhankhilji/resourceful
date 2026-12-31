@@ -3,22 +3,27 @@
 import os
 import re
 from typing import Annotated, Any, Literal
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 import httpx
 from ddgs import DDGS
 from ddgs.exceptions import DDGSException
 from pydantic import Field
 
-from ..images import save_images
+from ..images import SORT_HELP, SortBy, save_images
 from ..net import REFUSALS, client, fetch, new_folder, web_url
+from ..pages import Text
 from ..registry import Blocked, Check, ResourceError, resource
+from .read_web import crawl
+from .website import images_in, page_images
 
 API_BYTES = 20_000_000
-Source = Literal["web", "open_license"]
+Source = Literal["web", "google", "open_license"]
 SOURCE_HELP = (
-    "'web' searches everything but licences are unknown; "
-    "'open_license' only returns Creative Commons and public domain images"
+    "'web' searches everything but licences are unknown; 'google' is Google Images and needs "
+    "SERPAPI_KEY; "
+    "'open_license' only returns Creative Commons and public domain images, from Openverse, Wikimedia, "
+    "NASA and the Art Institute of Chicago"
 )
 
 
@@ -46,6 +51,26 @@ def _web(query: str, count: int) -> list[dict[str, Any]]:
     return list(found.values())
 
 
+def _google(query: str, count: int) -> list[dict[str, Any]]:
+    """Google Images, through SerpApi. Google offers no API of its own for this."""
+    found = []
+    with client() as http:
+        for page in range(5):
+            params = {"engine": "google_images", "q": query, "ijn": page,
+                      "api_key": os.environ["SERPAPI_KEY"]}  # fmt: skip
+            answer = fetch(http, "https://serpapi.com/search", API_BYTES, params=params).json()
+            results = answer.get("images_results", [])
+            found += [
+                {"image": r["original"], "title": r.get("title", ""), "page": r.get("link", ""),
+                 "width": r.get("original_width") or 0, "height": r.get("original_height") or 0,
+                 "license": "unknown"}
+                for r in results if r.get("original")
+            ]  # fmt: skip
+            if not results or len(found) >= count:
+                break
+    return found
+
+
 def _brave(query: str, count: int) -> list[dict[str, Any]]:
     """The official Brave Search API. Used for web search whenever BRAVE_API_KEY is set."""
     with client(headers={"X-Subscription-Token": os.environ["BRAVE_API_KEY"]}) as http:
@@ -70,6 +95,55 @@ def _brave(query: str, count: int) -> list[dict[str, Any]]:
                 }
             )
     return found
+
+
+def _nasa(query: str, count: int) -> list[dict[str, Any]]:
+    params = {"q": query, "media_type": "image", "page_size": min(count * 2, 100)}
+    with client() as http:
+        answer = fetch(http, "https://images-api.nasa.gov/search", API_BYTES, params=params).json()
+    found = []
+    for item in answer["collection"]["items"]:
+        about = item["data"][0]
+        sizes = [i for i in item.get("links", []) if i.get("render") == "image" and i.get("width")]
+        # The biggest that is still sensible: originals can be hundreds of megabytes.
+        sizes = [i for i in sizes if i["width"] <= 4000] or sizes
+        if sizes:
+            best = max(sizes, key=lambda i: i["width"])
+            found.append({
+                "image": best["href"].replace(" ", "%20"), "title": about["title"],
+                "page": f"https://images.nasa.gov/details/{about['nasa_id']}",
+                "width": best["width"], "height": best.get("height") or 0,
+                "license": "NASA, generally public domain",
+                "credit": about.get("secondary_creator") or f"NASA/{about.get('center', '')}",
+            })  # fmt: skip
+    return _titled(query, found)[:count]
+
+
+def _art_institute(query: str, count: int) -> list[dict[str, Any]]:
+    params = {"q": query, "query[term][is_public_domain]": "true", "limit": min(count * 2, 100),
+              "fields": "id,title,image_id,artist_display,thumbnail"}  # fmt: skip
+    with client() as http:
+        answer = fetch(
+            http, "https://api.artic.edu/api/v1/artworks/search", API_BYTES, params=params
+        ).json()
+    found = []
+    for work in answer["data"]:
+        size = work.get("thumbnail") or {}
+        if work.get("image_id") and size.get("width"):
+            width = min(1686, size["width"])  # the largest the museum serves
+            found.append({
+                "image": f"https://www.artic.edu/iiif/2/{work['image_id']}/full/{width},/0/default.jpg",
+                "title": work["title"], "page": f"https://www.artic.edu/artworks/{work['id']}",
+                "width": width, "height": round(size["height"] * width / size["width"]),
+                "license": "CC0", "credit": (work.get("artist_display") or "").split("\n")[0],
+            })  # fmt: skip
+    return _titled(query, found)[:count]
+
+
+def _titled(query: str, results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Museum search is generous. Keep only what names the subject."""
+    words = {w.removesuffix("s") for w in re.findall(r"\w{3,}", query.lower())}
+    return [r for r in results if not words or any(w in r["title"].lower() for w in words)]
 
 
 def _on_topic(query: str, results: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -156,10 +230,20 @@ def search(
     query: str, count: int, source: Source, min_width: int = 0
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Ask each provider in turn until there are enough. Returns results and any warning."""
-    main = [_brave if os.environ.get("BRAVE_API_KEY") else _web] if source == "web" else []
+    keyed = [f for f, key in ((_google, "SERPAPI_KEY"), (_brave, "BRAVE_API_KEY"))
+             if os.environ.get(key)]  # fmt: skip
+    if source == "google" and not os.environ.get("SERPAPI_KEY"):
+        raise ResourceError(
+            "Google Images needs a SerpApi key, because Google blocks programs and has no API for "
+            "it. The user can get one at serpapi.com and set SERPAPI_KEY. Without one, use "
+            "source='web', which searches the whole web."
+        )
+    main = {"web": [*keyed, _web], "google": [_google], "open_license": []}[source]
     found, problems, blocked = [], [], False
-    for provider in [*main, _openverse, _commons]:
-        if len(found) >= count or (found and provider not in main and source == "web"):
+    open_sources = [_openverse, _commons, _nasa, _art_institute]
+    for provider in main if source == "google" else [*main, *open_sources]:
+        # One good whole-web answer is enough. The open libraries are pooled, or fill in.
+        if len(found) >= count or (found and source == "web"):
             break
         name = provider.__name__.strip("_")
         try:
@@ -175,13 +259,15 @@ def search(
             problems.append(f"{name}: {type(e).__name__} {e}")
     if not found and problems:
         message = f"Image search isn't working from this network right now ({'; '.join(problems)})."
-        if source == "web" and not os.environ.get("BRAVE_API_KEY"):
-            message += " Setting BRAVE_API_KEY makes it dependable on cloud machines."
+        if source == "web" and not keyed:
+            message += (
+                " Setting SERPAPI_KEY or BRAVE_API_KEY makes it dependable on cloud machines."
+            )
         raise (Blocked if blocked else ResourceError)(message)
     if not found:
         raise ResourceError(f"No images found for {query!r}. Try fewer or broader words.")
     warning = None
-    if problems and source == "web":
+    if source == "web" and len(problems) >= len(main):
         warning = "Whole-web search is unavailable, so these come from open-licence libraries only."
     return [r for r in found if not r["width"] or r["width"] >= min_width], warning
 
@@ -222,32 +308,125 @@ def image_search(
 @resource("picture", "photo", "download", "dataset", "moodboard", "stock", "reference", "search",
           "save", "bulk", checks=[
     Check("whole web", {"query": "lighthouse in a storm", "count": 12}, _matches("saved", 12)),
+    Check("sorted, several subjects", {"queries": ["lighthouse", "sailboat"], "count": 6,
+                                       "sort_by": "color"},
+          lambda r: r["saved"] >= 10 and {f.split("/")[0] for f in r["folders"]}
+          == {"lighthouse", "sailboat"}),
     Check("open licence", {"query": "lighthouse", "count": 6, "source": "open_license"},
           lambda r: r["saved"] == 6 and all(i["license"] != "unknown" for i in r["images"])),
 ])  # fmt: skip
 def collect_images(
     query: Annotated[str | None, Field(description="What to look for")] = None,
-    urls: Annotated[
-        list[str] | None, Field(description="Or: exact image URLs to save, instead of a query")
+    queries: Annotated[
+        list[str] | None,
+        Field(
+            description="Or: up to 20 subjects at once, each saved in its own subfolder",
+            max_length=20,
+        ),
     ] = None,
-    count: Annotated[int, Field(description="How many to save", ge=1, le=200)] = 24,
+    urls: Annotated[
+        list[str] | None, Field(description="Or: exact image URLs to save", max_length=1000)
+    ] = None,
+    count: Annotated[int, Field(description="How many to save, per subject", ge=1, le=200)] = 24,
     min_width: Annotated[int, Field(description="Skip images narrower than this", ge=0)] = 600,
     source: Annotated[Source, Field(description=SOURCE_HELP)] = "web",
+    sort_by: Annotated[SortBy, Field(description=SORT_HELP)] = "none",
     folder: Annotated[str | None, Field(description="Where to save; a new folder if empty")] = None,
 ) -> dict[str, Any]:
-    """Build a folder of images on any subject from the entire web, ready to use.
+    """Build an organised folder of full-size images on any subject from the entire web.
 
-    Searches, downloads, drops broken files, small files and near-duplicates, then writes a
-    manifest (source page and licence for each image) and a numbered contact sheet, so you can
-    look once and pick by number.
+    Searches, finds the largest version of each image, drops broken files, small files and
+    near-duplicates, sorts them into subfolders if asked, then writes a manifest (source page and
+    licence for each image) and a numbered contact sheet, so you can look once and pick by number.
+    To get the images from a particular page or site, use download_images.
     """
-    if bool(query) == bool(urls):
-        raise ResourceError("Pass either query or urls, not both.")
+    if sum(map(bool, (query, queries, urls))) != 1:
+        raise ResourceError("Pass exactly one of: query, queries, or urls.")
     if urls:
         items = [{"urls": [web_url(u)], "title": u.split("?")[0].rsplit("/", 1)[-1]} for u in urls]
-        return save_images(items, new_folder(folder, "images"), count)
-    # Some links are always dead, so look at more candidates than needed.
-    results, warning = search(query, count * 2 + 10, source, min_width)
-    items = [{**r, "urls": [r["image"]]} for r in results]
-    result = save_images(items, new_folder(folder, query), count, min_width)
-    return {"query": query, **_warnings(query, result["images"], warning), **result}
+        return save_images(items, new_folder(folder, "images"), len(items), sort_by=sort_by)
+    subjects = queries or [query]
+    items, warnings, failures = [], [], []
+    for subject in subjects:
+        try:
+            # Some links are always dead, so look at more candidates than needed.
+            results, warning = search(subject, count * 2 + 10, source, min_width)
+        except ResourceError as e:
+            if not queries:
+                raise
+            failures.append(e)
+            warnings.append(f"Nothing for {subject!r}: {e}")
+            continue
+        group = {"group": subject} if queries else {}
+        items += [{**r, "urls": [r["image"]], **group} for r in results]
+        warnings += _warnings(subject, results[:count], warning).values()
+    if len(failures) == len(subjects):
+        raise failures[0]
+    result = save_images(items, new_folder(folder, query or " ".join(subjects)), count, min_width,
+                         sort_by=sort_by)  # fmt: skip
+    found = {"warning": " ".join(dict.fromkeys(warnings))} if warnings else {}
+    return {"subjects": subjects, **found, **result}
+
+
+@resource("picture", "photo", "scrape", "gallery", "website", "all", "bulk", "save", "original",
+          "full size", "every", "site", checks=[
+    Check("one page", {"url": "https://en.wikipedia.org/wiki/Lighthouse", "count": 12,
+                       "sort_by": "shape"},
+          lambda r: r["saved"] == 12 and max(i["width"] for i in r["images"]) > 1500
+          and "landscape" in r["folders"]),
+    Check("whole site", {"url": "https://books.toscrape.com/", "pages": 3, "count": 25,
+                         "min_width": 100}, lambda r: r["saved"] >= 15 and r["pages_read"] >= 2),
+])  # fmt: skip
+def download_images(
+    url: Annotated[str, Field(description="Any web page, or the front page of a site")],
+    pages: Annotated[
+        int,
+        Field(
+            description="1 for just this page; more to follow links across the site", ge=1, le=100
+        ),
+    ] = 1,
+    count: Annotated[int, Field(description="How many images at most", ge=1, le=1000)] = 200,
+    min_width: Annotated[
+        int, Field(description="Skip images narrower than this; 0 keeps icons and SVGs", ge=0)
+    ] = 200,
+    sort_by: Annotated[SortBy | Literal["page"], Field(description=f"{SORT_HELP}, or by page")] = (
+        "none"
+    ),
+    folder: Annotated[str | None, Field(description="Where to save; a new folder if empty")] = None,
+) -> dict[str, Any]:
+    """Save every image from any web page or whole website, at the highest resolution there is.
+
+    Sites usually show shrunken copies. This finds the original behind each one, removes
+    duplicates, and can sort the results into subfolders.
+    """
+    found: dict[str, dict[str, Any]] = {}
+    warning, pages_read = None, 1
+
+    def add(images: list[dict[str, Any]], page: str, title: str) -> None:
+        for image in images:
+            name = image.get("alt") or unquote(image["image"].split("?")[0].rsplit("/", 1)[-1])
+            found.setdefault(image["image"], {
+                "urls": [image["image"]], "title": name.rsplit(".", 1)[0], "page": page,
+                "width": image.get("width", 0), **({"group": title} if sort_by == "page" else {}),
+            })  # fmt: skip
+
+    if pages == 1:
+        listing = page_images(url)
+        warning = listing.get("warning")
+        add(listing["images"], listing["page"], "this page")
+    else:
+
+        def keep(text: Text) -> bool:
+            images = list(images_in(text.html, text.url).values()) if text.html else []
+            add(images, text.url, text.title or text.url)
+            return bool(images)
+
+        counts, warning = crawl(url, pages, None, keep)
+        pages_read = counts["kept"]
+        if not found:
+            raise ResourceError(f"No images were found on {url}.")
+    result = save_images(
+        found.values(), new_folder(folder, f"{urlsplit(web_url(url)).netloc} images"), count,
+        min_width, sort_by="none" if sort_by == "page" else sort_by,
+    )  # fmt: skip
+    return {"pages_read": pages_read, **({"warning": warning} if warning else {}), **result}

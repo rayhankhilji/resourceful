@@ -4,6 +4,8 @@ import re
 from typing import Annotated, Any
 
 import httpx
+from ddgs import DDGS
+from ddgs.exceptions import DDGSException
 from pydantic import Field
 
 from ..images import save_images
@@ -19,6 +21,23 @@ def _apple(http: httpx.Client, url: str, **params) -> dict[str, Any]:
         raise kind(f"The App Store answered with HTTP {e.response.status_code}.") from None
     except (httpx.HTTPError, ValueError) as e:
         raise ResourceError(f"The App Store isn't answering: {e}") from None
+
+
+def _search(http: httpx.Client, app: str, country: str) -> dict[str, Any]:
+    """Search by name, through the web if Apple has had enough of this network."""
+    try:
+        return _apple(http, "https://itunes.apple.com/search", term=app, entity="software",
+                      limit=5, country=country)  # fmt: skip
+    except Blocked:
+        try:
+            pages = DDGS().text(f"{app} app site:apps.apple.com", max_results=10)
+        except DDGSException:
+            pages = []
+        ids = [m[1] for p in pages if app.lower() in p["title"].lower()
+               and (m := re.search(r"apps\.apple\.com/.*/id(\d+)", p["href"]))]  # fmt: skip
+        if not ids:
+            raise
+        return _apple(http, "https://itunes.apple.com/lookup", id=ids[0], country=country)
 
 
 def _reviews(http: httpx.Client, app_id: int, country: str) -> list[dict[str, Any]]:
@@ -58,8 +77,7 @@ def app_store(
         if match := re.search(r"\bid(\d{6,})", app) or re.fullmatch(r"(\d{6,})", app.strip()):
             answer = _apple(http, "https://itunes.apple.com/lookup", id=match[1], country=country)
         else:
-            answer = _apple(http, "https://itunes.apple.com/search", term=app, entity="software",
-                            limit=5, country=country)  # fmt: skip
+            answer = _search(http, app, country)
         found = [r for r in answer.get("results", []) if r.get("kind") == "software"]
         if not found:
             raise ResourceError(f"No app called {app!r} in the {country.upper()} App Store.")
