@@ -55,6 +55,18 @@ def _check(args) -> int:
     return registry.BLOCKED_EXIT if "blocked" in statuses else 0
 
 
+def _setup(args) -> int:
+    from . import browser, speech
+
+    print("Browser...", flush=True)
+    with browser.new_page() as page:
+        page.set_content("<p>ok")
+    print("Speech recognition...", flush=True)
+    speech.load()
+    print("Ready.")
+    return 0
+
+
 def _mcp(args) -> int:
     from .server import server
 
@@ -73,6 +85,9 @@ def main(argv: list[str] | None = None) -> int:
 
     mcp = commands.add_parser("mcp", help="run the MCP server over stdio")
     mcp.set_defaults(run=_mcp)
+
+    setup = commands.add_parser("setup", help="download the browser and speech model up front")
+    setup.set_defaults(run=_setup)
 
     find = commands.add_parser("find", help="search resources, or list them all")
     find.add_argument("query", nargs="*")

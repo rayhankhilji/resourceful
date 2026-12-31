@@ -71,6 +71,17 @@ def _seconds(clock: tuple[str, ...]) -> float:
     return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
 
 
+def media_length(path: Path) -> float:
+    ffmpeg = [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-nostdin", "-i", str(path)]
+    probe = subprocess.run(
+        ffmpeg, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False
+    )
+    length = re.search(r"Duration: (\d+):(\d+):([\d.]+)", probe.stderr)
+    if not length:
+        raise ResourceError(f"{path} is not a video or audio file that can be read.")
+    return _seconds(length.groups())
+
+
 def _assert_plays(path: Path, seconds: float | None) -> None:
     """Decode the end of the file. A cut-off or corrupt download fails here, not later."""
     ffmpeg = [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-nostdin"]

@@ -10,8 +10,10 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
+from playwright.sync_api import Error as BrowserError
 from pydantic import Field
 
+from ..browser import new_page, visit
 from ..net import client, fetch, fetch_page, new_folder, web_url
 from ..registry import Check, ResourceError, resource
 
@@ -58,8 +60,8 @@ def page_images(
     """List every image on a web page at its largest size, including ones hidden in the markup.
 
     Covers responsive and lazy-loaded images, backgrounds, icons, video posters and social cards.
-    Pass the ones you want to collect_images as `urls` to save them. Images added later by
-    JavaScript are not seen.
+    Pass the ones you want to collect_images as `urls` to save them. Uses a real browser, so
+    images added by JavaScript are found too.
     """
     with client() as http:
         page = fetch_page(http, web_url(url))
@@ -88,7 +90,57 @@ def page_images(
             add(src, "background")
     for tag in soup.find_all("link", rel=re.compile("icon"), href=True):
         add(tag["href"], "icon")
-    return {"page": str(page.url), "count": len(found), "images": list(found.values())}
+    warning = {}
+    try:
+        with new_page() as tab:
+            visit(tab, str(page.url), scroll=True)
+            for image in tab.evaluate(SEEN_IMAGES):
+                add(image["src"], image["kind"], image["alt"])
+                if image["width"] and image["src"] in found:
+                    found[image["src"]] |= {"width": image["width"], "height": image["height"]}
+    except (ResourceError, BrowserError) as e:
+        warning = {"warning": f"Images added by JavaScript may be missing: {e}"}
+    if not found:
+        raise ResourceError(f"There are no images on {url}.")
+    return {"page": str(page.url), "count": len(found), **warning, "images": list(found.values())}
+
+
+SEEN_IMAGES = """() => {
+    const seen = [];
+    for (const i of document.images)
+        seen.push({src: i.currentSrc || i.src, kind: "image", alt: i.alt || "",
+                   width: i.naturalWidth, height: i.naturalHeight});
+    for (const e of document.querySelectorAll("body *"))
+        for (const m of getComputedStyle(e).backgroundImage.matchAll(/url\\("([^"]+)"\\)/g))
+            seen.push({src: m[1], kind: "background", alt: "", width: 0, height: 0});
+    return seen;
+}"""
+
+# What a visitor really sees, which beats guessing from stylesheets.
+IN_USE = """() => {
+    const hex = c => {
+        const p = document.createElement("canvas").getContext("2d", {willReadFrequently: true});
+        p.fillStyle = c; p.fillRect(0, 0, 1, 1);
+        const [r, g, b, a] = p.getImageData(0, 0, 1, 1).data;
+        return a < 128 ? null : "#" + [r, g, b].map(v => v.toString(16).padStart(2, "0")).join("");
+    };
+    const look = e => {
+        if (!e) return null;
+        const s = getComputedStyle(e);
+        return {font: s.fontFamily.split(",")[0].replace(/["']/g, ""), size: s.fontSize,
+                weight: s.fontWeight, color: hex(s.color), background: hex(s.backgroundColor),
+                radius: s.borderRadius};
+    };
+    const shown = e => e.offsetWidth > 40 && e.offsetHeight > 20;
+    const buttons = [...document.querySelectorAll("a, button")].filter(e => {
+        const c = hex(getComputedStyle(e).backgroundColor);
+        return shown(e) && c && c !== hex(getComputedStyle(document.body).backgroundColor);
+    });
+    const behind = document.elementsFromPoint(8, innerHeight / 2)
+        .map(e => hex(getComputedStyle(e).backgroundColor)).find(c => c) || "#ffffff";
+    return {heading: look(document.querySelector("h1, h2")),
+            body: {...look(document.body), background: behind}, button: look(buttons[0])};
+}"""
 
 
 def _organisation(soup: BeautifulSoup) -> dict[str, Any]:
@@ -182,7 +234,7 @@ def _logos(soup: BeautifulSoup, organisation: dict[str, Any], base: str):
 @resource("logo", "color", "colour", "palette", "font", "typography", "company", "identity",
           "style", "design", "domain", "social", checks=[
     Check("Stripe", {"site": "stripe.com"}, lambda r: r["name"] == "Stripe" and len(r["logos"]) > 1
-          and "#533afd" in [c["hex"] for c in r["colors"]] and r["fonts"]),
+          and "#533afd" in [c["hex"] for c in r["colors"]] and r["in_use"]["heading"]["font"]),
     Check("Linear", {"site": "linear.app"}, lambda r: r["name"] == "Linear" and r["logos"]
           and any("Inter" in f for f in r["fonts"])),
 ])  # fmt: skip
@@ -192,8 +244,9 @@ def brand_kit(
 ) -> dict[str, Any]:
     """Get a company's brand identity from its website: logos, colours, fonts and social links.
 
-    Logo files are saved to disk. Colours are ranked by how much the site's own styles use them,
-    so treat the order as a strong hint, not an official palette.
+    Logo files are saved to disk, with a screenshot of the homepage. `in_use` is what visitors
+    really see on headings, text and the first button. `colors` is ranked by how much the site's
+    styles use each one, so treat it as a strong hint, not an official palette.
     """
     parts = urlsplit(web_url(site))
     with client() as http:
@@ -220,6 +273,16 @@ def brand_kit(
         name = _meta(soup, "og:site_name") or organisation.get("name")
         name = name or re.split(r"\s+[|–—·-]\s+", title)[0] or parts.hostname
         target = new_folder(folder, f"{parts.hostname.removeprefix('www.')} brand")
+
+        in_use, warning, preview = None, {}, {}
+        try:
+            with new_page() as tab:
+                visit(tab, base)
+                in_use = tab.evaluate(IN_USE)
+                tab.screenshot(path=target / "homepage.jpg", type="jpeg", quality=80)
+                preview = {"preview": str(target / "homepage.jpg")}
+        except (ResourceError, BrowserError) as e:
+            warning = {"warning": f"The page could not be opened in a browser: {e}"}
 
         logos, seen = [], set()
         for kind, source in _logos(soup, organisation, base):
@@ -257,8 +320,11 @@ def brand_kit(
         "site": base,
         "folder": str(target),
         "logos": logos,
+        "in_use": in_use,
         "colors": _colors(css, _meta(soup, "theme-color")),
         "fonts": _fonts(css),
         "socials": socials,
         "social_card": _meta(soup, "og:image"),
+        **warning,
+        **preview,
     }

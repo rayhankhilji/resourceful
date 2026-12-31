@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from .registry import BLOCKED_EXIT, Check, all_resources
 
-TIMEOUT = 120
+TIMEOUT = 180
 ICONS = {"ok": "✅", "blocked": "🚧", "broken": "❌"}
 MEANING = {
     "ok": "works",

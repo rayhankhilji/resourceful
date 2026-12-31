@@ -22,6 +22,7 @@ jobs:
       - run: pipx install uv
       # Users install the newest dependencies, so test with those and not the lockfile.
       - run: uv sync --upgrade
+      - run: uv run --no-sync resourceful setup
       - name: Check every resource
         id: check
         env:

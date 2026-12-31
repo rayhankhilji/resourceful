@@ -8,22 +8,49 @@ Resourceful server.
 
 ## What's in it
 
+**Video**
+
 | Resource | What it does |
 |---|---|
+| `watch_video` | See any video as labelled frames in one picture, and read what is said. Works on screen recordings too |
+| `video_transcript` | What is said in any video, podcast or audio file. Uses captions, or listens if there are none |
 | `download_video` | Video or audio from YouTube, X, TikTok, Instagram, Twitch, SoundCloud, Streamable and many more. Reddit and Vimeo need a login |
+| `youtube_search` | Search YouTube, with view counts and lengths |
 | `youtube_thumbnails` | A channel's thumbnails in full resolution, with titles and view counts |
+
+**Web**
+
+| Resource | What it does |
+|---|---|
+| `read_page` | Any page as clean Markdown, including pages that need JavaScript |
+| `read_site` | A whole site, such as someone's docs, as a folder of Markdown |
+| `screenshot_page` | See any page, on desktop or phone, light or dark |
+| `old_page` | A page as it was in the past, or one that was deleted |
+| `page_images` | Every image on a page, at its largest size |
+| `brand_kit` | A company's logos, colours, fonts, button style and social links from its domain |
+
+**Images and design**
+
+| Resource | What it does |
+|---|---|
 | `image_search` | Search the whole web for images |
 | `collect_images` | Turn a query into a clean folder of images: broken files and duplicates removed, sources recorded |
-| `page_images` | Every image on a web page, at its largest size |
-| `brand_kit` | A company's logos, colours, fonts and social links from its domain |
+| `find_icons` | SVG icons from 200+ open source sets, with licences |
+| `app_store` | An iPhone app's screenshots, rating, details and latest reviews |
 
-Tools that save images also return a numbered contact sheet, so the agent can see everything in one
-look and pick by number.
+Anything visual comes back as a picture the agent can look at, so it can see everything at once and
+pick by number or time.
 
 ## Install
 
-You need [uv](https://docs.astral.sh/uv/getting-started/installation/). Everything else, including
-ffmpeg and the JavaScript runtime YouTube needs, comes with the package.
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/). Everything else comes with
+the package. It's large, over 1 GB with the browser and speech model, so download it all first:
+
+```bash
+uvx --from git+https://github.com/rayhankhilji/resourceful resourceful setup
+```
+
+Then connect your agent.
 
 **Claude Code**
 
@@ -89,6 +116,7 @@ All optional environment variables.
 |---|---|
 | `RESOURCEFUL_DIR` | Where files go. Default: `~/Downloads/resourceful` |
 | `BRAVE_API_KEY` | Use the [Brave Search API](https://brave.com/search/api/) for web image search instead of free search engines |
+| `RESOURCEFUL_BROWSER` | Path to a Chromium-based browser, if you don't want the one found or downloaded for you |
 | `RESOURCEFUL_COOKIES` | Path to a `cookies.txt` from a signed-in browser, for sites that want a login. It holds your login, so treat it like a password |
 
 ## Running in the cloud
@@ -98,6 +126,7 @@ Some sites treat datacenter addresses with suspicion:
 - **YouTube** may ask for a sign-in on some videos, and **X** sometimes refuses. `RESOURCEFUL_COOKIES` is the setting for this.
 - **Free image search** sometimes returns unrelated pictures. Resourceful detects this and falls back
   to open-licence libraries. `BRAVE_API_KEY` avoids it.
+- **The Wayback Machine** cuts off busy networks. `old_page` then gives you the link to the copy instead.
 - **Open-licence search** (Openverse and Wikimedia) can be rate limited when many machines share an address.
 
 ## Add a resource
@@ -140,6 +169,9 @@ uv run resourceful check my_resource   # against the real website
 ```
 
 ## Use it responsibly
+
+`read_site` obeys robots.txt. Web pages, captions and reviews are written by strangers, and some try to
+give agents orders; Resourceful tells your agent to treat them as information only.
 
 Images from web search usually belong to someone. The manifest records where each came from; use
 `source="open_license"` when you need reuse rights. Only download videos you have the right to, and

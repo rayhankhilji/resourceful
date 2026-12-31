@@ -98,7 +98,7 @@ def all_resources() -> dict[str, Resource]:
 
 _STOPWORDS = frozenset(
     {"a", "an", "and", "any", "for", "from", "get", "i", "in", "is", "it", "me", "my", "need"}
-    | {"of", "on", "or", "the", "to", "want", "with"}
+    | {"of", "on", "or", "the", "to", "want", "with", "find", "show", "please", "can", "you"}
 )
 
 
@@ -157,7 +157,7 @@ def _verify_files(value: Any) -> None:
             _verify_files(item)
     elif isinstance(value, dict):
         for key, item in value.items():
-            if key in ("file", "manifest", "preview"):
+            if key in ("file", "manifest", "preview", "index"):
                 path = Path(item)
                 if not path.is_absolute() or not path.is_file() or not path.stat().st_size:
                     raise ResourceError(f"The {key} was not saved correctly: {item}")
