@@ -146,7 +146,7 @@ Some sites treat datacenter addresses with suspicion:
 
 ## How image search stays free and unlimited
 
-There is no search server to pay for or to run out. Resourceful has its own index of millions of
+There is no search server to pay for or to run out. Resourceful has its own index of 16.9 million
 images, published as small static files at index.resourceful.ink. A search downloads the few files
 its words need, and your machine does the matching. Your agent also searches the live web and
 opens the pages it finds, to catch what's new.
