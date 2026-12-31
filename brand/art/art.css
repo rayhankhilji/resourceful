@@ -1,0 +1,9 @@
+@font-face{font-family:Caprasimo;src:url(../../site/public/fonts/caprasimo.woff2)}
+@font-face{font-family:Familjen;src:url(../../site/public/fonts/familjen.woff2);font-weight:400 700}
+:root{--pink:#f4b6c2;--ink:#15152e;--red:#e0301e;--blue:#2c3192;--paper:#fff7f8;--pale:#fbdfe4}
+*{box-sizing:border-box;margin:0}
+body{background:var(--pink);color:var(--ink);font:500 24px/1.35 Familjen;overflow:hidden}
+h1,h2,b.word{font:400 100px/.92 Caprasimo;letter-spacing:-.025em}
+img{display:block}
+.board{display:grid;width:100vw;height:100vh}
+.board>img{width:100%;height:100%;object-fit:cover}

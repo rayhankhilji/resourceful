@@ -103,6 +103,16 @@ def test_web_search_reads_pages_and_survives_a_bad_one(site, monkeypatch):
     assert "404" in bad["unread"]
 
 
+def test_web_search_tries_an_empty_page_again_and_drops_adverts(monkeypatch):
+    real = {"title": "Tides", "href": "https://example.com", "body": "moon"}
+    answers = [[], [{**real, "href": "https://duckduckgo.com/y.js?ad_domain=x"}, real]]
+    fake = type("Fake", (), {"text": lambda self, q, **k: answers.pop(0)})
+    monkeypatch.setattr("ddgs.DDGS", fake)
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    found = use("web_search", {"query": "tides"})["results"]
+    assert [r["url"] for r in found] == ["https://example.com"]
+
+
 LECTURES = {
     "a.mp3": [
         (0, "Welcome to the course"),

@@ -2,6 +2,60 @@ const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => 
 const make = (tag, props = {}, ...kids) => { const el = Object.assign(document.createElement(tag), props); el.append(...kids); return el; };
 const { gallery, checks, transcript, frames } = window.DATA;
 
+// The tools. Same weights and same word matching as src/resourceful/search.py.
+const { objects, tools } = window.TOOLS;
+const IGNORED = new Set("a an and any for from get i in is it me my need of on or the to want with find show please can you use using tool mcp server all what how this that do".split(" "));
+const VAGUE = new Set("make create control manage work look edit read write open check run add search list website file data app page".split(" "));
+const SAME = { picture: "image", photo: "image", pic: "image", docs: "documentation", doc: "documentation", movie: "video", clip: "video", db: "database", postgres: "postgresql", spreadsheet: "excel", xlsx: "excel", docx: "word", webpage: "page", k8s: "kubernetes", repo: "repository", ticket: "issue", diagrams: "diagram", mail: "email", graph: "chart", plot: "chart", forecast: "weather", stock: "stocks", accessible: "accessibility", a11y: "accessibility", songs: "music", song: "music" };
+const terms = text => new Set((text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter(w => !IGNORED.has(w)).map(w => {
+  w = SAME[w] ?? w;
+  if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) w = w.slice(0, -1);
+  return SAME[w] ?? w;
+}));
+const seenIn = new Map();
+for (const t of tools) {
+  const ours = t.group === "Built in";
+  t.weights = new Map();
+  for (const [weight, text] of ours ? [[4, t.name.replaceAll("_", " ")], [3, t.more], [1.5, t.about], [1.5, t.also]] : [[4, t.name.replace(/mcp|server/g, " ")], [3, t.about], [1, t.group], [.8, t.also]])
+    for (const w of terms(text)) t.weights.set(w, Math.max(t.weights.get(w) ?? 0, weight * (ours ? 2.2 : 1)));
+  for (const w of t.weights.keys()) seenIn.set(w, (seenIn.get(w) ?? 0) + 1);
+}
+const match = query => {
+  const asked = [...terms(query)], scored = tools.map(t => {
+    const hits = asked.filter(w => t.weights.has(w));
+    return [hits.reduce((s, w) => s + t.weights.get(w) * Math.log(1 + tools.length / seenIn.get(w)) * (VAGUE.has(w) ? .4 : 1), 0) * hits.length / asked.length, t];
+  }).filter(([s]) => s).sort((a, b) => b[0] - a[0] || (a[1].name < b[1].name ? -1 : 1));
+  return scored.filter(([s]) => s >= scored[0][0] * .25).slice(0, 5).map(([, t]) => t);
+};
+const PICTURES = [[/video|youtube/, "reel"], [/image|icon/, "camera"], [/document/, "page"], [/brand|app_store/, "shop"], [/page|site|web/, "glass"]];
+const picture = t => t.group === "Built in" ? PICTURES.find(([p]) => p.test(t.name))?.[1] ?? "key" : objects[t.group];
+const found = $("#found"), count = $("#count"), more = $("#more"), ask = $("#ask");
+let group = "Built in", everything = false;
+const draw = () => {
+  const query = ask.q.value.trim(), matching = query ? match(query) : tools.filter(t => t.group === group), few = innerWidth < 600 ? 5 : 9;
+  const shown = query || everything ? matching : matching.slice(0, few);
+  $$("#groups button").forEach(b => b.setAttribute("aria-pressed", !query && b.dataset.group === group));
+  count.textContent = query ? (matching.length ? "What your agent would see" : "Nothing for that. Try other words, or suggest a tool on GitHub.") : `${group}, ${matching.length} tools`;
+  more.hidden = shown.length === matching.length;
+  more.textContent = `Show all ${matching.length}`;
+  found.replaceChildren(...shown.map(t => {
+    const name = t.source ? make("b", {}, make("a", { href: t.source, textContent: t.name })) : make("b", { textContent: t.name });
+    const from = t.source ? `Borrowed${t.by ? ` from ${t.by}` : ""}` : "Built in";
+    return make("li", {}, make("img", { src: `/objects/${picture(t)}.svg`, alt: "", width: 104, height: 104 }), make("div", {}, name, make("p", { textContent: t.about }), make("small", { textContent: from })));
+  }));
+};
+const pick = name => { group = name; everything = false; ask.q.value = ""; draw(); };
+$("#groups").append(...Object.entries(objects).map(([name, object]) => {
+  const button = make("button", { type: "button", onclick: () => pick(name) }, make("img", { src: `/objects/${object}.svg`, alt: "", width: 44, height: 44 }), name, make("i", { textContent: tools.filter(t => t.group === name).length }));
+  button.dataset.group = name;
+  return button;
+}));
+ask.onsubmit = e => e.preventDefault();
+ask.oninput = draw;
+more.onclick = () => { everything = true; draw(); };
+$$(".hero > a").forEach(a => a.addEventListener("click", () => pick(a.dataset.group)));
+draw();
+
 // Watching a video: pick a frame, see what was being said.
 const seconds = t => t.split(":").reduce((a, b) => a * 60 + +b, 0);
 const big = $("#big"), said = $("#said"), reel = $("#reel");

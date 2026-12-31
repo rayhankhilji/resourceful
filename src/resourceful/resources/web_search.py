@@ -1,5 +1,6 @@
 """Search the web, and read what it finds in the same step."""
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated, Any, Literal
 
@@ -36,12 +37,9 @@ def web_search(
     Tries several search engines. For a page that needs JavaScript, follow up with read_page.
     """
     limit = None if since == "any" else since[0]
-    try:
-        found = ddgs.DDGS().text(query, max_results=count, timelimit=limit)
-    except ddgs_errors.DDGSException as e:
-        if "No results" in str(e):
-            raise ResourceError(f"Nothing found for {query!r}. Try fewer or other words.") from None
-        raise Blocked(f"The search engines refused this machine for now: {e}") from None
+    found = _search(query, count, limit) or _search(query, count, limit, wait=1)
+    if not found:
+        raise ResourceError(f"Nothing found for {query!r}. Try fewer or other words.")
     results = [{"title": r["title"], "url": r["href"], "about": r["body"]} for r in found]
 
     def add_text(result: dict[str, Any]) -> None:
@@ -53,3 +51,15 @@ def web_search(
     with client(timeout=10) as http, ThreadPoolExecutor(8) as pool:
         list(pool.map(add_text, results[:read]))
     return {"results": results}
+
+
+def _search(query: str, count: int, limit: str | None, wait: float = 0) -> list[dict[str, str]]:
+    """One search. Engines sometimes answer with an empty page, so nothing found is worth a retry."""
+    time.sleep(wait)
+    try:
+        found = ddgs.DDGS().text(query, max_results=count, timelimit=limit)
+    except ddgs_errors.DDGSException as e:
+        if "No results" in str(e):
+            return []
+        raise Blocked(f"The search engines refused this machine for now: {e}") from None
+    return [r for r in found if "duckduckgo.com/y.js" not in r["href"]]  # Those are adverts.
