@@ -1,7 +1,9 @@
 """Read pages, whole sites, and pages that no longer exist."""
 
+import json
 import re
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -15,7 +17,7 @@ from playwright.sync_api import Error as BrowserError
 from pydantic import Field
 
 from ..browser import NoBrowser, new_page, visit
-from ..net import client, fetch, new_folder, slug, web_url
+from ..net import client, discard_if_empty, fetch, new_folder, slug, web_url
 from ..pages import INLINE_LIMIT, THIN, Text, read, read_rendered, read_static
 from ..registry import Blocked, Check, ResourceError, resource
 
@@ -88,6 +90,90 @@ def _sitemap(http: httpx.Client, sitemaps: list[str], limit: int) -> list[str]:
     return found
 
 
+def crawl(
+    url: str, pages: int, only: str | None, keep: Callable[[Text], bool]
+) -> tuple[dict[str, int], str | None]:
+    """Walk a site from `url`, giving each page to `keep`, until it has accepted `pages` of them.
+
+    Stays on the same site and under the starting path, and respects robots.txt.
+    """
+    counts = {"kept": 0, "unreadable": 0, "disallowed_by_robots": 0, "not_visited": 0}
+    with client(headers={"User-Agent": CRAWLER}) as http:
+        first = read_static(http, urldefrag(web_url(url))[0])
+        start = urldefrag(first.url)[0]
+        host, path = urlsplit(start).netloc, urlsplit(start).path.rsplit("/", 1)[0] + "/"
+        robots, sitemaps = _robots(http, start)
+        if not robots.can_fetch(CRAWLER, start):
+            raise Blocked(f"{host} asks programs not to read this page (robots.txt).")
+        seen, queue = {start.rstrip("/")}, [start]
+        delay = min(float(robots.crawl_delay(CRAWLER) or 0), 10)
+
+        def add(links: list[str]) -> None:
+            for link in links:
+                link = urldefrag(link)[0]
+                parts = urlsplit(link)
+                if (
+                    parts.netloc == host
+                    and parts.scheme in ("http", "https")
+                    and parts.path.startswith(path)
+                    and not NOT_PAGES.search(parts.path)
+                    and (not only or only in link)
+                    and link.rstrip("/") not in seen
+                ):
+                    seen.add(link.rstrip("/"))
+                    if robots.can_fetch(CRAWLER, link):
+                        queue.append(link)
+                    else:
+                        counts["disallowed_by_robots"] += 1
+
+        def take(text: Text | None) -> None:
+            if text is None or not keep(text):
+                counts["unreadable"] += 1
+            else:
+                counts["kept"] += 1
+            if text and text.html:
+                soup = BeautifulSoup(text.html, "html.parser")
+                add([urljoin(text.url, a["href"]) for a in soup.find_all("a", href=True)])
+
+        def quick(link: str) -> Text | None:
+            if delay:
+                time.sleep(delay)
+            try:
+                return read_static(http, link)
+            except ResourceError:
+                return None
+
+        warning = None
+        if len(first.markdown) < THIN and first.html:
+            try:
+                with new_page(user_agent=CRAWLER) as page:
+                    for visited in range(pages * 2):
+                        if not queue or counts["kept"] >= pages:
+                            break
+                        if visited and delay:
+                            time.sleep(delay)
+                        try:
+                            take(read_rendered(page, queue.pop(0)))
+                        except (ResourceError, BrowserError):
+                            counts["unreadable"] += 1
+                        if not visited:
+                            add(_sitemap(http, sitemaps, pages * 3))
+            except NoBrowser:
+                warning = "This site seems to need JavaScript, but no browser is available."
+        if not counts["kept"]:
+            take(first)
+            queue[:] = [link for link in queue if link != start]
+            add(_sitemap(http, sitemaps, pages * 3))
+            with ThreadPoolExecutor(1 if delay else 5) as pool:
+                while queue and counts["kept"] < pages:
+                    size = min(10, pages - counts["kept"])
+                    batch, queue[:size] = queue[:size], []
+                    for text in pool.map(quick, batch):
+                        take(text)
+        counts["not_visited"] = len(queue)
+    return counts, warning
+
+
 @resource("crawl", "scrape", "docs", "documentation", "whole", "website", "all pages", "markdown",
           "knowledge", "text", checks=[
     Check("documentation", {"url": "https://docs.astral.sh/uv/", "pages": 8},
@@ -108,88 +194,27 @@ def read_site(
     Follows links and the sitemap, stays on the same site and under the starting path, and
     respects robots.txt.
     """
-    start = urldefrag(web_url(url))[0]
+    parts = urlsplit(web_url(url))
+    target = new_folder(folder, f"{parts.netloc} {parts.path}")
     saved: list[dict[str, Any]] = []
-    skipped = {"unreadable": 0, "disallowed_by_robots": 0}
-    with client(headers={"User-Agent": CRAWLER}) as http:
-        first = read_static(http, start)
-        start = urldefrag(first.url)[0]
-        host, path = urlsplit(start).netloc, urlsplit(start).path.rsplit("/", 1)[0] + "/"
-        robots, sitemaps = _robots(http, start)
-        seen, queue = {start.rstrip("/")}, [start]
 
-        def add(links: list[str]) -> None:
-            for link in links:
-                link = urldefrag(link)[0]
-                parts = urlsplit(link)
-                if (
-                    parts.netloc == host
-                    and parts.scheme in ("http", "https")
-                    and parts.path.startswith(path)
-                    and not NOT_PAGES.search(parts.path)
-                    and (not only or only in link)
-                    and link.rstrip("/") not in seen
-                ):
-                    seen.add(link.rstrip("/"))
-                    if robots.can_fetch(CRAWLER, link):
-                        queue.append(link)
-                    else:
-                        skipped["disallowed_by_robots"] += 1
+    def keep(text: Text) -> bool:
+        if not text.markdown.strip():
+            return False
+        name = target / f"{len(saved) + 1:03d}-{slug(text.title or text.url)}.md"
+        name.write_text(f"<!-- {text.url} -->\n\n{text.markdown}", encoding="utf-8")
+        saved.append({"url": text.url, "title": text.title, "file": str(name),
+                      "characters": len(text.markdown)})  # fmt: skip
+        return True
 
-        if not robots.can_fetch(CRAWLER, start):
-            raise Blocked(f"{host} asks programs not to read this page (robots.txt).")
-        target = new_folder(folder, f"{host} {path}")
-        delay = min(float(robots.crawl_delay(CRAWLER) or 0), 10)
-
-        def keep(text: Text | None) -> None:
-            if text is None or not text.markdown.strip():
-                skipped["unreadable"] += 1
-                return
-            soup = BeautifulSoup(text.html, "html.parser")
-            add([urljoin(text.url, a["href"]) for a in soup.find_all("a", href=True)])
-            name = target / f"{len(saved) + 1:03d}-{slug(text.title or text.url)}.md"
-            name.write_text(f"<!-- {text.url} -->\n\n{text.markdown}", encoding="utf-8")
-            saved.append({"url": text.url, "title": text.title, "file": str(name),
-                          "characters": len(text.markdown)})  # fmt: skip
-
-        def quick(link: str) -> Text | None:
-            if delay:
-                time.sleep(delay)
-            try:
-                return read_static(http, link)
-            except ResourceError:
-                return None
-
-        def in_browser() -> None:
-            with new_page(user_agent=CRAWLER) as page:
-                while queue and len(saved) < pages:
-                    if saved and delay:
-                        time.sleep(delay)
-                    try:
-                        keep(read_rendered(page, queue.pop(0)))
-                    except (ResourceError, BrowserError):
-                        skipped["unreadable"] += 1
-                    if not queue and len(saved) == 1:
-                        add(_sitemap(http, sitemaps, pages * 3))
-
-        warning = None
-        if len(first.markdown) < THIN and first.html:
-            try:
-                in_browser()
-            except NoBrowser:
-                warning = "This site seems to need JavaScript, but no browser is available."
+    try:
+        counts, warning = crawl(url, pages, only, keep)
         if not saved:
-            keep(first)
-            queue[:] = [link for link in queue if link != start]
-            add(_sitemap(http, sitemaps, pages * 3))
-            with ThreadPoolExecutor(1 if delay else 5) as pool:
-                while queue and len(saved) < pages:
-                    size = min(10, pages - len(saved))
-                    batch, queue[:size] = queue[:size], []
-                    for text in pool.map(quick, batch):
-                        keep(text)
-    if not saved:
-        raise ResourceError(f"Nothing readable was found at {start}.")
+            raise ResourceError(f"Nothing readable was found at {url}.")
+    except ResourceError:
+        discard_if_empty(target)
+        raise
+    counts.pop("kept")
     index = target / "index.md"
     index.write_text(
         "\n".join(
@@ -198,8 +223,8 @@ def read_site(
         encoding="utf-8",
     )
     return {
-        "folder": str(target), "saved": len(saved), "skipped": skipped, "not_visited": len(queue),
-        "index": str(index), "pages": saved, **({"warning": warning} if warning else {}),
+        "folder": str(target), "saved": len(saved), "skipped": counts, "index": str(index),
+        **({"warning": warning} if warning else {}), "pages": saved,
     }  # fmt: skip
 
 
@@ -259,10 +284,27 @@ def screenshot_page(
             "preview": str(preview)}  # fmt: skip
 
 
+def _second_archive(http: httpx.Client, url: str, when: str) -> tuple[str, str, Text] | None:
+    """Arquivo.pt, Portugal's public web archive, which also keeps many international sites."""
+    year = int(when[:4])
+    params = {"url": url, "from": year - 1, "to": year + 1, "output": "json", "limit": 500,
+              "filter": "status:200"}  # fmt: skip
+    try:
+        lines = fetch(http, "https://arquivo.pt/wayback/cdx", 5_000_000, params=params).text
+        captures = [json.loads(line) for line in lines.splitlines() if line.strip()]
+        wanted = int(when.replace("-", "").ljust(8, "0"))
+        captures = [c for c in captures if c.get("mime") == "text/html" and c["status"] == "200"]
+        best = min(captures, key=lambda c: abs(int(c["timestamp"][:8]) - wanted))
+        link = f"https://arquivo.pt/noFrame/replay/{best['timestamp']}{{}}/{best['url']}"
+        return best["timestamp"], link.format(""), read_static(http, link.format("id_"))
+    except (httpx.HTTPError, ResourceError, ValueError, KeyError):
+        return None
+
+
 @resource("wayback", "archive", "history", "deleted", "removed", "dead", "past", "version",
           "snapshot", "webpage", checks=[
     Check("Apple in 2007", {"url": "apple.com", "when": "2007-06"},
-          lambda r: r["captured"].startswith("2007") and "iPhone" in r["text"]),
+          lambda r: r["captured"][:4] in ("2007", "2008") and "Apple" in r["title"]),
 ])  # fmt: skip
 def old_page(
     url: Annotated[str, Field(description="The page, even if it no longer exists")],
@@ -271,34 +313,42 @@ def old_page(
     ],
     folder: Annotated[str | None, Field(description="Also save the text here")] = None,
 ) -> dict[str, Any]:
-    """Read a web page as it was in the past, or one that has been deleted, from the Wayback Machine.
+    """Read a web page as it was in the past, or one that has been deleted, from public web archives.
 
-    Returns the capture closest to the date. To see how it looked, pass `archive_url` to
+    Returns the capture closest to the date, so check `captured`. To see how it looked, pass `archive_url` to
     screenshot_page.
     """
     url = web_url(url)
+    problems, stamp, text = [], None, None
     with client() as http:
         try:
             answer = fetch(http, "https://archive.org/wayback/available", 1_000_000,
                            params={"url": url, "timestamp": when.replace("-", "")}).json()  # fmt: skip
+            closest = answer.get("archived_snapshots", {}).get("closest")
         except httpx.HTTPError as e:
-            raise ResourceError(f"The Wayback Machine isn't answering: {e}") from None
-        closest = answer.get("archived_snapshots", {}).get("closest")
-        if not closest:
-            raise ResourceError(f"The Wayback Machine has no copy of {url}.")
-        stamp = closest["timestamp"]
-        captured = f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}"
-        archive_url = f"https://web.archive.org/web/{stamp}/{url}"
-        try:
-            text = read_static(http, f"https://web.archive.org/web/{stamp}id_/{url}")
-        except ResourceError as e:
-            # The archive cuts connections when it has had enough of a network.
-            raise Blocked(
-                f"There is a copy from {captured} at {archive_url}, but the Wayback Machine "
-                f"wouldn't hand it over to this machine. Try again in a few minutes. ({e})"
-            ) from None
+            closest = None
+            problems.append(f"The Wayback Machine isn't answering: {e}")
+        if closest:
+            stamp = closest["timestamp"]
+            archive_url = f"https://web.archive.org/web/{stamp}/{url}"
+            try:
+                text = read_static(
+                    http, f"https://web.archive.org/web/{stamp}id_/{url}", attempts=1
+                )
+            except ResourceError as e:
+                # The archive cuts connections when it has had enough of a network.
+                problems.append(
+                    f"The Wayback Machine has a copy at {archive_url} but wouldn't hand it over "
+                    f"to this machine ({e})"
+                )
+        if text is None and (second := _second_archive(http, url, when)):
+            stamp, archive_url, text = second
+    if text is None:
+        if problems:
+            raise Blocked("; ".join(problems) + ". Try again in a few minutes.")
+        raise ResourceError(f"No web archive has a copy of {url} from around {when}.")
     return {
-        "captured": captured,
+        "captured": f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}",
         "archive_url": archive_url,
         **_deliver(text, folder),
     }

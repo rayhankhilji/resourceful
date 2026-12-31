@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "resourceful"
-version = "0.2.0"
+version = "0.3.0"
 description = "The things AI agents can't do on their own, in one open source MCP server and CLI."
 readme = "README.md"
 license = "MIT"

@@ -26,7 +26,7 @@ Resourceful server.
 | `read_site` | A whole site, such as someone's docs, as a folder of Markdown |
 | `screenshot_page` | See any page, on desktop or phone, light or dark |
 | `old_page` | A page as it was in the past, or one that was deleted |
-| `page_images` | Every image on a page, at its largest size |
+| `page_images` | List every image on a page, without downloading |
 | `brand_kit` | A company's logos, colours, fonts, button style and social links from its domain |
 
 **Images and design**
@@ -34,7 +34,8 @@ Resourceful server.
 | Resource | What it does |
 |---|---|
 | `image_search` | Search the whole web for images |
-| `collect_images` | Turn a query into a clean folder of images: broken files and duplicates removed, sources recorded |
+| `collect_images` | Build organised folders of full-size images on any subject, or many at once. Sorts by shape, colour, size or site |
+| `download_images` | Save every image from any page or whole site, tracking down the full-size originals |
 | `find_icons` | SVG icons from 200+ open source sets, with licences |
 | `app_store` | An iPhone app's screenshots, rating, details and latest reviews |
 
@@ -52,7 +53,13 @@ uvx --from git+https://github.com/rayhankhilji/resourceful resourceful setup
 
 Then connect your agent.
 
-**Claude Code**
+**Claude Code**, as a plugin:
+
+```
+/plugin install resourceful --marketplace rayhankhilji/resourceful
+```
+
+Or as a plain MCP server:
 
 ```bash
 claude mcp add resourceful -- uvx --from git+https://github.com/rayhankhilji/resourceful resourceful mcp
@@ -115,19 +122,29 @@ All optional environment variables.
 | Variable | Purpose |
 |---|---|
 | `RESOURCEFUL_DIR` | Where files go. Default: `~/Downloads/resourceful` |
+| `SERPAPI_KEY` | Search Google Images, through [SerpApi](https://serpapi.com). Google has no API of its own for this |
 | `BRAVE_API_KEY` | Use the [Brave Search API](https://brave.com/search/api/) for web image search instead of free search engines |
 | `RESOURCEFUL_BROWSER` | Path to a Chromium-based browser, if you don't want the one found or downloaded for you |
 | `RESOURCEFUL_COOKIES` | Path to a `cookies.txt` from a signed-in browser, for sites that want a login. It holds your login, so treat it like a password |
 
 ## Running in the cloud
 
+**On Claude Code on the web, set Network access to Full** in your cloud environment. The default only
+allows a short list of sites, so most resources can't reach anything. If you forget, Resourceful
+says so instead of failing mysteriously. To have it ready in every session, add this setup script:
+
+```bash
+uvx --from git+https://github.com/rayhankhilji/resourceful resourceful setup
+```
+
 Some sites treat datacenter addresses with suspicion:
 
 - **YouTube** may ask for a sign-in on some videos, and **X** sometimes refuses. `RESOURCEFUL_COOKIES` is the setting for this.
 - **Free image search** sometimes returns unrelated pictures. Resourceful detects this and falls back
   to open-licence libraries. `BRAVE_API_KEY` avoids it.
-- **The Wayback Machine** cuts off busy networks. `old_page` then gives you the link to the copy instead.
-- **Open-licence search** (Openverse and Wikimedia) can be rate limited when many machines share an address.
+- **The Wayback Machine** cuts off busy networks. `old_page` then looks in a second archive.
+- **Open-licence search** can lose Openverse and Wikimedia when many machines share an address. NASA and
+  the Art Institute of Chicago fill in.
 
 ## Add a resource
 

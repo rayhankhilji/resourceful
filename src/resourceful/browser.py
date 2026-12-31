@@ -8,13 +8,14 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from playwright.sync_api import Browser, Page, Playwright, sync_playwright
 from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import TimeoutError as BrowserTimeout
 
 from .net import REFUSALS
-from .registry import Blocked, ResourceError
+from .registry import Blocked, ResourceError, network_policy
 
 CHALLENGE = re.compile(
     r"^(just a moment|attention required|access denied|verify you are human)", re.IGNORECASE
@@ -84,6 +85,8 @@ def visit(page: Page, url: str, scroll: bool = False) -> None:
     except BrowserError as e:
         if "Download is starting" in e.message:
             raise ResourceError(f"{url} is a file to download, not a page") from None
+        if "ERR_TUNNEL_CONNECTION_FAILED" in e.message:
+            raise network_policy(urlsplit(url).hostname or url) from None
         if "ERR_HTTP_RESPONSE_CODE_FAILURE" in e.message:
             raise ResourceError(f"{url} answered with an error and an empty page") from None
         raise ResourceError(f"Could not load {url}: {e.message.splitlines()[0]}") from None

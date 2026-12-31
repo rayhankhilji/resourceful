@@ -1,0 +1,11 @@
+{
+  "name": "resourceful",
+  "owner": { "name": "Resourceful" },
+  "plugins": [
+    {
+      "name": "resourceful",
+      "source": "./",
+      "description": "The 10% your agent can't do alone: watch videos, read any page, find images and icons, take screenshots, and more."
+    }
+  ]
+}
