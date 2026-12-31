@@ -287,7 +287,9 @@ def _matches(key: str, count: int):
 
 
 @resource("picture", "photo", "illustration", "google", "stock", "reference", "find", "url",
-          checks=[Check("whole web", {"query": "lighthouse", "count": 30}, _matches("count", 30))])  # fmt: skip
+          checks=[Check("whole web", {"query": "lighthouse", "count": 30}, _matches("count", 30)),
+    Check("our own index", {"query": "lighthouse", "count": 40, "source": "open_license"},
+          lambda r: sum(i["image"].startswith(index.PUBLIC_DOMAIN) for i in r["images"]) >= 8)])  # fmt: skip
 def image_search(
     query: Annotated[str, Field(description="What to look for", min_length=1)],
     count: Annotated[int, Field(description="How many results", ge=1, le=200)] = 30,
