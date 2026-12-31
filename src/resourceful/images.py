@@ -110,10 +110,15 @@ def save_images(
     }
 
 
-def contact_sheet(thumbs: list[Image.Image]) -> Image.Image:
-    """A numbered grid. Numbers match the file name prefixes."""
-    columns = min(6, len(thumbs))
-    cell_w, cell_h, gap = 256, 192, 6
+def contact_sheet(
+    thumbs: list[Image.Image],
+    labels: list[str] | None = None,
+    columns: int = 6,
+    cell: tuple[int, int] = (256, 192),
+) -> Image.Image:
+    """A labelled grid. By default the labels are numbers matching the file name prefixes."""
+    columns = min(columns, len(thumbs))
+    (cell_w, cell_h), gap = cell, 6
     rows = -(-len(thumbs) // columns)
     sheet = Image.new(
         "RGB", (columns * (cell_w + gap) + gap, rows * (cell_h + gap) + gap), "#808080"
@@ -125,7 +130,7 @@ def contact_sheet(thumbs: list[Image.Image]) -> Image.Image:
         fitted = ImageOps.contain(thumb, (cell_w, cell_h))
         spot = (x + (cell_w - fitted.width) // 2, y + (cell_h - fitted.height) // 2)
         sheet.paste(fitted, spot, fitted)
-        label = str(i + 1)
+        label = labels[i] if labels else str(i + 1)
         draw.rectangle((x, y, x + 12 + draw.textlength(label, font=font), y + 26), fill="black")
         draw.text((x + 6, y + 1), label, fill="white", font=font)
     return sheet
