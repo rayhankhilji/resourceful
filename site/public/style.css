@@ -50,9 +50,9 @@ section{padding:clamp(72px,10vw,150px) var(--gap);scroll-margin-top:0}
 #ideas{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:1em}
 #ideas button{border:0;background:none;padding:.2em 0;text-decoration:underline;text-underline-offset:.25em;font-weight:500}
 #status{margin:2.4em 0 1em;font-weight:600;min-height:1.5em}
-#results{display:flex;flex-wrap:wrap;gap:10px;min-height:300px}
-#results::after{content:"";flex:3 1 0}
-#results a{position:relative;flex:var(--r) 1 calc(var(--r)*230px);max-width:calc(var(--r)*340px);background:#b81f10;border-radius:6px;overflow:hidden}
+#results{display:grid;gap:10px;min-height:300px;align-content:start}
+#results div{display:flex;gap:10px}
+#results a{position:relative;flex:var(--r) 1 0;min-width:0;background:#b81f10;border-radius:6px;overflow:hidden}
 #results img{width:100%;height:auto}
 #results span{position:absolute;left:8px;bottom:8px;background:var(--ink);font:600 .75rem/1 var(--mono);padding:6px 7px;border-radius:4px}
 
@@ -150,4 +150,4 @@ footer div{display:flex;flex-wrap:wrap;gap:.6em 2em;justify-content:space-betwee
 .pane{border-radius:0 0 14px 14px}.tabs{gap:0}.tabs button{padding:.6em .75em;font-size:.95rem}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
-@media(max-width:560px){#results a{flex-basis:calc(var(--r)*120px);max-width:none}#results{gap:6px}.sort{gap:6px}.sort b{width:100%}}
+@media(max-width:560px){#results,#results div{gap:6px}#results span{left:4px;bottom:4px;font-size:.62rem;padding:4px 5px}.sort{gap:6px}.sort b{width:100%}}

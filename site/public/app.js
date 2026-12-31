@@ -25,8 +25,8 @@ show(7);
 const shelves = $("#shelves");
 const ratio = items => items.reduce((sum, g) => sum + g.w / g.h, 0);
 // Split a group into rows of about the same width, so every row fills its folder exactly.
-const rows = items => {
-  const most = innerWidth < 600 ? 3 : 6, wanted = Math.ceil(ratio(items) / most), each = ratio(items) / wanted;
+const rows = (items, most = innerWidth < 600 ? 3 : 6) => {
+  const wanted = Math.ceil(ratio(items) / most), each = ratio(items) / wanted;
   const out = [[]];
   for (const g of items) {
     if (out.at(-1).length && ratio(out.at(-1)) + g.w / g.h / 2 > each && out.length < wanted) out.push([]);
@@ -114,7 +114,7 @@ const search = async query => {
     const found = asked.filter(a => said.includes(a));
     const early = found.reduce((s, a) => s + 1 / (2 + said.indexOf(a)), 0);
     return { file, w: +w, h: +h, credit, title, score: 4 * found.length + 1.5 * early - .02 * said.length - (w * h > 12e6 ? 1 : 0), any: found.length };
-  }).filter(r => r.any).sort((a, b) => b.score - a.score).slice(0, 9);
+  }).filter(r => r.any).sort((a, b) => b.score - a.score).slice(0, innerWidth < 600 ? 8 : 9);
 };
 const form = $("#try"), results = $("#results"), status = $("#status");
 let latest = 0;
@@ -124,12 +124,12 @@ const run = async query => {
   try {
     const found = await search(query);
     if (mine !== latest) return;
-    results.replaceChildren(...found.map(r => {
+    results.replaceChildren(...rows(found, innerWidth < 600 ? 2.4 : 5).map(line => make("div", {}, ...line.map(r => {
       const link = make("a", { href: PUBLIC + r.file, target: "_blank", rel: "noopener", title: r.title },
         make("img", { src: PUBLIC + r.file, alt: r.title, width: r.w, height: r.h, decoding: "async", referrerPolicy: "no-referrer" }), make("span", { textContent: `${r.w} × ${r.h}` }));
       link.style.setProperty("--r", (r.w / r.h).toFixed(3));
       return link;
-    }));
+    }))));
     const took = ((performance.now() - began) / 1000).toFixed(1);
     const { public_domain } = await total;
     status.textContent = found.length ? `Searched ${(public_domain / 1e6).toFixed(1)} million images in ${took} seconds, inside your browser.` : `Nothing for “${query}”. Try fewer words.`;
