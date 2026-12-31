@@ -230,10 +230,12 @@ def credits(rows: list[dict]) -> str:
     lines = [
         "# Borrowed tools",
         "",
-        f"{len(rows)} open source tools by other people, all MIT licensed by their authors. "
-        "Resourceful doesn't contain their code: each is downloaded from npm or PyPI, at the exact "
-        "release listed here, the first time you agree to use it. We chose them by reading what "
-        "their authors publish. We have not tested them all or reviewed their code.",
+        (
+            f"{len(rows)} open source tools by other people, all MIT licensed by their authors. "
+            "Resourceful doesn't contain their code: each is downloaded from npm or PyPI, at the exact "
+            "release listed here, the first time you agree to use it. We chose them by reading what "
+            "their authors publish. We have not tested them all or reviewed their code."
+        ),
         "",
         "Made one of these and want it changed or taken out? Open an issue.",
     ]
