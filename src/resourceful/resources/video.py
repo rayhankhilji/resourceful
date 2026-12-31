@@ -8,11 +8,13 @@ from typing import Annotated, Any
 from urllib.parse import urlsplit
 
 import imageio_ffmpeg
-import yt_dlp
 from pydantic import Field
 
-from ..net import discard_if_empty, new_folder, web_url
+from ..lib.lazy import Lazy
+from ..lib.net import discard_if_empty, new_folder, web_url
 from ..registry import Blocked, Check, ResourceError, network_policy, resource
+
+yt_dlp = Lazy("yt_dlp")
 
 YOUTUBE = ("youtube.com", "youtu.be", "youtube-nocookie.com")
 SINGLE_VIDEO_PATHS = ("/watch", "/shorts/", "/live/", "/embed/", "/v/", "/clip/")

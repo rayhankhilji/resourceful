@@ -10,7 +10,7 @@ import pytest
 from conftest import picture
 from PIL import Image
 
-from resourceful import browser, speech
+from resourceful.lib import browser, speech
 from resourceful.registry import Blocked, ResourceError, find, use
 from resourceful.resources import app_store, icons, read_web, watch
 

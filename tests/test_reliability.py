@@ -10,8 +10,9 @@ import imageio_ffmpeg
 import pytest
 from conftest import picture
 
-from resourceful import health, net, registry
+from resourceful import health, registry
 from resourceful.cli import main
+from resourceful.lib import net
 from resourceful.registry import BLOCKED_EXIT, Blocked, Check, Resource, ResourceError, use
 from resourceful.resources import video
 

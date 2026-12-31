@@ -1,13 +1,15 @@
 """Search tens of millions of images with no server, no key and no limit.
 
 The index is a pile of small static files. A search downloads the few files its words need and
-does the matching here, on the user's machine, so searches cost nobody anything. `index/build.py`
+does the matching here, on the user's machine, so searches cost nobody anything. `scripts/index/build.py`
 makes the files:
 
   words/{shard}.bin   for each word, the numbers of the images described with it
   images/{block}.bin  the images themselves, similar subjects next to each other
   meta.json           how many images there are; public domain ones come first
 """
+
+from __future__ import annotations
 
 import itertools
 import json
@@ -19,10 +21,12 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import httpx
-import numpy as np
 
+from ..registry import ResourceError
+from .lazy import Lazy
 from .net import client, fetch
-from .registry import ResourceError
+
+np = Lazy("numpy")
 
 HOME = "https://index.resourceful.ink"
 SHARDS = 16384

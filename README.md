@@ -153,7 +153,7 @@ opens the pages it finds, to catch what's new.
 
 The index combines [PD12M](https://huggingface.co/datasets/Spawning/PD12M), public domain images,
 with the best of [COYO-700M](https://huggingface.co/datasets/kakaobrain/coyo-700m), a crawl of the
-open web. The scripts in `index/` rebuild it. To host your own copy, set `RESOURCEFUL_INDEX` to
+open web. The scripts in `scripts/index/` rebuild it. To host your own copy, set `RESOURCEFUL_INDEX` to
 its address.
 
 ## Add a resource

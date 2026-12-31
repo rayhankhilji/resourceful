@@ -2,11 +2,13 @@
 
 from typing import Annotated, Any, Literal
 
-import yt_dlp
 from pydantic import Field
 
+from ..lib.lazy import Lazy
 from ..registry import Check, ResourceError, resource
 from .video import base_options, explain
+
+yt_dlp = Lazy("yt_dlp")
 
 
 @resource("yt", "videos", "find", "tutorial", "channel", "popular", "views", checks=[

@@ -7,17 +7,19 @@ from typing import Annotated, Any, Literal
 from urllib.parse import unquote, urlsplit
 
 import httpx
-from ddgs import DDGS
-from ddgs.exceptions import DDGSException
 from pydantic import Field
 
-from .. import index
-from ..images import SORT_HELP, SortBy, save_images
-from ..net import REFUSALS, client, fetch, new_folder, web_url
-from ..pages import Text
+from ..lib import index
+from ..lib.images import SORT_HELP, SortBy, save_images
+from ..lib.lazy import Lazy
+from ..lib.net import REFUSALS, client, fetch, new_folder, web_url
+from ..lib.pages import Text
 from ..registry import Blocked, Check, ResourceError, resource
 from .read_web import crawl
 from .website import images_in, page_images
+
+ddgs = Lazy("ddgs")
+ddgs_errors = Lazy("ddgs.exceptions")
 
 API_BYTES = 20_000_000
 Source = Literal["web", "open_license"]
@@ -31,8 +33,8 @@ def _web(query: str, count: int) -> list[dict[str, Any]]:
     found: dict[str, dict[str, Any]] = {}
     for page in range(1, 8):
         try:
-            results = DDGS().images(query, page=page, max_results=100)
-        except DDGSException as e:
+            results = ddgs.DDGS().images(query, page=page, max_results=100)
+        except ddgs_errors.DDGSException as e:
             if not found and "No results" not in str(e):
                 raise
             break
@@ -62,7 +64,7 @@ def _index_free(query: str, count: int) -> list[dict[str, Any]]:
 
 def _pages(query: str, count: int) -> list[dict[str, Any]]:
     """Search the web for pages about it, open them, and take the pictures they describe."""
-    hits = {h["href"]: h["title"] for h in DDGS().text(f"{query} photos", max_results=20)}
+    hits = {h["href"]: h["title"] for h in ddgs.DDGS().text(f"{query} photos", max_results=20)}
     asked = set(index.words(query))
 
     def look(http: httpx.Client, link: str) -> list[dict[str, Any]]:
@@ -255,7 +257,13 @@ def search(
             except httpx.HTTPStatusError as e:
                 blocked = blocked or e.response.status_code in REFUSALS
                 problems[label] = f"HTTP {e.response.status_code}"
-            except (httpx.HTTPError, DDGSException, ResourceError, KeyError, ValueError) as e:
+            except (
+                httpx.HTTPError,
+                ddgs_errors.DDGSException,
+                ResourceError,
+                KeyError,
+                ValueError,
+            ) as e:
                 problems[label] = f"{type(e).__name__} {e}"
         found = _take_turns([found]) + [r for r in _take_turns(answers) if r not in found]
     if not found and len(problems) == tried:

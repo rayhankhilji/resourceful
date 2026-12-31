@@ -7,8 +7,8 @@ import pytest
 from conftest import picture
 from PIL import Image
 
-from resourceful.images import main_color
-from resourceful.originals import originals
+from resourceful.lib.images import main_color
+from resourceful.lib.originals import originals
 from resourceful.registry import ResourceError, use
 from resourceful.resources import image_search
 

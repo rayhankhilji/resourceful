@@ -4,13 +4,15 @@ import re
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
-import yt_dlp
 from pydantic import Field
 
-from ..images import save_images
-from ..net import new_folder, web_url
+from ..lib.images import save_images
+from ..lib.lazy import Lazy
+from ..lib.net import new_folder, web_url
 from ..registry import Check, ResourceError, resource
 from .video import base_options, explain
+
+yt_dlp = Lazy("yt_dlp")
 
 
 def channel_url(channel: str) -> str:
