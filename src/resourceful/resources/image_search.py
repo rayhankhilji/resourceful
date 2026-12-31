@@ -1,6 +1,5 @@
 """Find images across the whole web, and save the good ones."""
 
-import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from itertools import zip_longest
@@ -12,6 +11,7 @@ from ddgs import DDGS
 from ddgs.exceptions import DDGSException
 from pydantic import Field
 
+from .. import index
 from ..images import SORT_HELP, SortBy, save_images
 from ..net import REFUSALS, client, fetch, new_folder, web_url
 from ..pages import Text
@@ -20,12 +20,10 @@ from .read_web import crawl
 from .website import images_in, page_images
 
 API_BYTES = 20_000_000
-Source = Literal["web", "google", "open_license"]
+Source = Literal["web", "open_license"]
 SOURCE_HELP = (
-    "'web' searches everything but licences are unknown; 'google' is Google Images and needs "
-    "SERPAPI_KEY; "
-    "'open_license' only returns Creative Commons and public domain images, from Openverse, Wikimedia, "
-    "NASA and the Art Institute of Chicago"
+    "'web' searches everything but licences are unknown; 'open_license' only returns public domain "
+    "and Creative Commons images"
 )
 
 
@@ -53,50 +51,46 @@ def _web(query: str, count: int) -> list[dict[str, Any]]:
     return list(found.values())
 
 
-def _google(query: str, count: int) -> list[dict[str, Any]]:
-    """Google Images, through SerpApi. Google offers no API of its own for this."""
-    found = []
-    with client() as http:
-        for page in range(5):
-            params = {"engine": "google_images", "q": query, "ijn": page,
-                      "api_key": os.environ["SERPAPI_KEY"]}  # fmt: skip
-            answer = fetch(http, "https://serpapi.com/search", API_BYTES, params=params).json()
-            results = answer.get("images_results", [])
-            found += [
-                {"image": r["original"], "title": r.get("title", ""), "page": r.get("link", ""),
-                 "width": r.get("original_width") or 0, "height": r.get("original_height") or 0,
-                 "license": "unknown"}
-                for r in results if r.get("original")
-            ]  # fmt: skip
-            if not results or len(found) >= count:
-                break
-    return found
+def _index(query: str, count: int) -> list[dict[str, Any]]:
+    """Resourceful's own index of tens of millions of images. Needs no key and has no limit."""
+    return index.search(query, count)
 
 
-def _brave(query: str, count: int) -> list[dict[str, Any]]:
-    """The official Brave Search API. Used for web search whenever BRAVE_API_KEY is set."""
-    with client(headers={"X-Subscription-Token": os.environ["BRAVE_API_KEY"]}) as http:
-        response = fetch(
-            http,
-            "https://api.search.brave.com/res/v1/images/search",
-            API_BYTES,
-            params={"q": query, "count": min(count, 200)},
-        )
-    found = []
-    for r in response.json()["results"]:
-        image = r.get("properties") or {}
-        if image.get("url"):
-            found.append(
-                {
-                    "image": image["url"],
-                    "title": r.get("title", ""),
-                    "page": r["url"],
-                    "width": image.get("width") or 0,
-                    "height": image.get("height") or 0,
-                    "license": "unknown",
-                }
-            )
-    return found
+def _index_free(query: str, count: int) -> list[dict[str, Any]]:
+    return index.search(query, count, public_domain=True)
+
+
+def _pages(query: str, count: int) -> list[dict[str, Any]]:
+    """Search the web for pages about it, open them, and take the pictures they describe."""
+    hits = {h["href"]: h["title"] for h in DDGS().text(f"{query} photos", max_results=20)}
+    asked = set(index.words(query))
+
+    def look(http: httpx.Client, link: str) -> list[dict[str, Any]]:
+        try:
+            page = fetch(http, link, 5_000_000, attempts=1)
+        except (httpx.HTTPError, httpx.InvalidURL, ResourceError):
+            return []
+        found = []
+        for image in images_in(page.content, str(page.url)).values():
+            about = image["alt"] or hits[link] if image["kind"] == "social card" else image["alt"]
+            name = unquote(urlsplit(image["image"]).path.rsplit("/", 1)[-1])
+            matched = asked & set(index.words(f"{about} {name}"))
+            if image["kind"] != "icon" and len(matched) >= max(1, len(asked) * 0.6):
+                found.append({
+                    "image": image["image"], "title": about or name, "page": str(page.url),
+                    "width": 0, "height": 0, "license": "unknown",
+                })  # fmt: skip
+        return found
+
+    with client() as http, ThreadPoolExecutor(10) as pool:
+        pages = list(pool.map(lambda link: look(http, link), hits))
+    return _take_turns(pages)[:count]
+
+
+def _take_turns(answers: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Merge lists one item at a time, so no source drowns out the others."""
+    merged = {r["image"]: r for turn in zip_longest(*answers) for r in turn if r}
+    return list(merged.values())
 
 
 def _nasa(query: str, count: int) -> list[dict[str, Any]]:
@@ -140,21 +134,6 @@ def _art_institute(query: str, count: int) -> list[dict[str, Any]]:
                 "license": "CC0", "credit": (work.get("artist_display") or "").split("\n")[0],
             })  # fmt: skip
     return _titled(query, found)[:count]
-
-
-def _collections(query: str, count: int) -> list[dict[str, Any]]:
-    """Two very different collections, taken in turn, so neither drowns out the other."""
-    with ThreadPoolExecutor(2) as pool:
-        jobs = [pool.submit(source, query, count) for source in (_art_institute, _nasa)]
-    answers, failure = [], None
-    for job in jobs:
-        try:
-            answers.append(job.result())
-        except (httpx.HTTPError, ResourceError, KeyError, ValueError) as e:
-            failure = e
-    if failure and not any(answers):
-        raise failure
-    return [r for pair in zip_longest(*answers) for r in pair if r][:count]
 
 
 def _titled(query: str, results: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -244,50 +223,52 @@ def _commons(query: str, count: int) -> list[dict[str, Any]]:
     return found
 
 
+# Each step runs its sources at the same time. Later steps only run if there still aren't enough.
+STEPS = {
+    "web": [["_index", "_web"], ["_pages"], ["_openverse", "_commons", "_art_institute", "_nasa"]],
+    "open_license": [["_index_free", "_openverse", "_commons", "_art_institute", "_nasa"]],
+}
+
+
 def search(
     query: str, count: int, source: Source, min_width: int = 0
 ) -> tuple[list[dict[str, Any]], str | None]:
-    """Ask each provider in turn until there are enough. Returns results and any warning."""
-    keyed = [f for f, key in ((_google, "SERPAPI_KEY"), (_brave, "BRAVE_API_KEY"))
-             if os.environ.get(key)]  # fmt: skip
-    if source == "google" and not os.environ.get("SERPAPI_KEY"):
-        raise ResourceError(
-            "Google Images needs a SerpApi key, because Google blocks programs and has no API for "
-            "it. The user can get one at serpapi.com and set SERPAPI_KEY. Without one, use "
-            "source='web', which searches the whole web."
-        )
-    main = {"web": [*keyed, _web], "google": [_google], "open_license": []}[source]
-    found, problems, blocked = [], [], False
-    open_sources = [_openverse, _commons, _collections]
-    for provider in main if source == "google" else [*main, *open_sources]:
-        # One good whole-web answer is enough. The open libraries are pooled, or fill in.
-        if len(found) >= count or (found and source == "web"):
+    """Ask the sources until there are enough. Returns results and any warning."""
+    found, problems, blocked, tried = [], {}, False, 0
+    for step in STEPS[source]:
+        if len(found) >= count:
             break
-        name = provider.__name__.strip("_")
-        try:
-            results = provider(query, count - len(found))
-            found += _on_topic(query, results) if provider is _web else results
-        except Blocked as e:
-            blocked = True
-            problems.append(f"{name}: {e}")
-        except httpx.HTTPStatusError as e:
-            blocked = blocked or e.response.status_code in REFUSALS
-            problems.append(f"{name}: HTTP {e.response.status_code}")
-        except (httpx.HTTPError, DDGSException, KeyError, ValueError) as e:
-            problems.append(f"{name}: {type(e).__name__} {e}")
-    if not found and problems:
-        message = f"Image search isn't working from this network right now ({'; '.join(problems)})."
-        if source == "web" and not keyed:
-            message += (
-                " Setting SERPAPI_KEY or BRAVE_API_KEY makes it dependable on cloud machines."
-            )
-        raise (Blocked if blocked else ResourceError)(message)
+        providers = {name: globals()[name] for name in step}
+        tried += len(providers)
+        with ThreadPoolExecutor(len(providers)) as pool:
+            jobs = {name: pool.submit(p, query, count) for name, p in providers.items()}
+        answers = []
+        for name, job in jobs.items():
+            label = name.strip("_")
+            try:
+                results = job.result()
+                results = _on_topic(query, results) if name == "_web" else results
+                answers.append([r for r in results if not r["width"] or r["width"] >= min_width])
+            except Blocked as e:
+                blocked = True
+                problems[label] = str(e)
+            except httpx.HTTPStatusError as e:
+                blocked = blocked or e.response.status_code in REFUSALS
+                problems[label] = f"HTTP {e.response.status_code}"
+            except (httpx.HTTPError, DDGSException, ResourceError, KeyError, ValueError) as e:
+                problems[label] = f"{type(e).__name__} {e}"
+        found = _take_turns([found]) + [r for r in _take_turns(answers) if r not in found]
+    if not found and len(problems) == tried:
+        reasons = "; ".join(f"{name}: {why}" for name, why in problems.items())
+        raise (Blocked if blocked else ResourceError)(
+            f"Image search isn't working from this network right now ({reasons})."
+        )
     if not found:
         raise ResourceError(f"No images found for {query!r}. Try fewer or broader words.")
     warning = None
-    if source == "web" and len(problems) >= len(main):
-        warning = "Whole-web search is unavailable, so these come from open-licence libraries only."
-    return [r for r in found if not r["width"] or r["width"] >= min_width], warning
+    if source == "web" and "web" in problems:
+        warning = "Live search didn't answer, so pictures of very recent things may be missing."
+    return found, warning
 
 
 def _warnings(query: str, results: list[dict[str, Any]], warning: str | None) -> dict[str, str]:
@@ -368,7 +349,7 @@ def collect_images(
     for subject in subjects:
         try:
             # Some links are always dead, so look at more candidates than needed.
-            results, warning = search(subject, count * 2 + 10, source, min_width)
+            results, warning = search(subject, count * 3 + 10, source, min_width)
         except ResourceError as e:
             if not queries:
                 raise

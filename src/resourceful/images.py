@@ -95,10 +95,12 @@ def main_color(thumb: Image.Image) -> str:
             votes["black"] += 1
         elif saturation < 0.18:
             votes["white" if value > 0.85 else "gray"] += 1
+        elif 15 <= hue * 360 <= 65 and saturation < 0.45 and value > 0.55:
+            votes["beige"] += 1
         else:
             name = next(name for limit, name in COLORS if hue * 360 < limit)
             votes["brown" if name == "orange" and value < 0.6 else name] += 1
-    vivid = [(n, c) for c, n in votes.items() if c not in ("black", "white", "gray")]
+    vivid = [(n, c) for c, n in votes.items() if c not in ("black", "white", "gray", "beige")]
     # People name the colour, not the background, unless there is hardly any.
     if vivid and max(vivid)[0] > 32 * 32 * 0.2:
         return max(vivid)[1]

@@ -3,7 +3,6 @@
 import json
 from pathlib import Path
 
-import httpx
 import pytest
 from conftest import picture
 from PIL import Image
@@ -66,10 +65,7 @@ def test_a_refused_original_is_admitted(site):
     assert result["images"][0]["original_refused"]
 
 
-def test_collections_take_turns_and_match_whole_words(monkeypatch):
-    monkeypatch.setattr(image_search, "_nasa", lambda q, n: [{"title": "n1"}, {"title": "n2"}])
-    monkeypatch.setattr(image_search, "_art_institute", lambda q, n: [{"title": "a1"}])
-    assert [r["title"] for r in image_search._collections("x", 9)] == ["a1", "n1", "n2"]
+def test_museum_titles_match_whole_words():
     rows = [{"title": "Two Birds"}, {"title": "Birdseye"}]
     assert image_search._titled("bird", rows) == rows[:1]
 
@@ -77,7 +73,7 @@ def test_collections_take_turns_and_match_whole_words(monkeypatch):
 @pytest.mark.parametrize(
     ("rgb", "name"),
     [((200, 30, 30), "red"), ((40, 90, 200), "blue"), ((250, 250, 250), "white"),
-     ((10, 10, 10), "black"), ((120, 70, 30), "brown"), ((60, 150, 70), "green")],
+     ((10, 10, 10), "black"), ((120, 70, 30), "brown"), ((225, 205, 170), "beige"), ((60, 150, 70), "green")],
 )  # fmt: skip
 def test_main_color(rgb, name):
     assert main_color(Image.new("RGB", (50, 50), rgb)) == name
@@ -136,23 +132,3 @@ def test_vectors_are_kept_when_small_images_are_allowed(site):
     result = use("download_images", {"url": site.url, "min_width": 0})
     assert result["images"][0]["file"].endswith(".svg")
     assert "preview" not in result
-
-
-def test_google_images_needs_a_key_then_uses_it(monkeypatch):
-    with pytest.raises(ResourceError, match="SERPAPI_KEY"):
-        use("image_search", {"query": "cat", "source": "google"})
-    asked = []
-
-    def answer(request):
-        asked.append(request.url.params)
-        row = {"original": "https://a/1.jpg", "original_width": 4000, "original_height": 3000,
-               "title": "Cat", "link": "https://a"}  # fmt: skip
-        return httpx.Response(200, json={"images_results": [row] if len(asked) == 1 else []})
-
-    monkeypatch.setenv("SERPAPI_KEY", "k")
-    monkeypatch.setattr(
-        image_search, "client", lambda **kw: httpx.Client(transport=httpx.MockTransport(answer))
-    )
-    images = use("image_search", {"query": "cat", "source": "google"})["images"]
-    assert images[0]["width"] == 4000
-    assert (asked[0]["engine"], asked[0]["api_key"]) == ("google_images", "k")

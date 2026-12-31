@@ -83,26 +83,39 @@ def _hit(title):
             "width": 900, "height": 600, "license": "unknown"}  # fmt: skip
 
 
-def test_unrelated_search_results_are_an_error(monkeypatch):
+def _only(monkeypatch, **sources):
+    """Replace every image source: those given answer with these titles, the rest find nothing."""
+    for name in {n for steps in image_search.STEPS.values() for step in steps for n in step}:
+        hits = [_hit(t) | {"image": f"https://a.com/{name}{i}.jpg"}
+                for i, t in enumerate(sources.get(name, []))]  # fmt: skip
+        monkeypatch.setattr(image_search, name, lambda q, n, hits=hits: hits)
+
+
+def test_unrelated_live_results_are_dropped_and_admitted(monkeypatch):
     junk = ["Weather in Georgia", "Teams logo"] * 10
-    monkeypatch.setattr(image_search, "_web", lambda q, n: [_hit(t) for t in junk])
-    for library in ("_openverse", "_commons", "_collections"):
-        monkeypatch.setattr(image_search, library, lambda q, n: [])
-    with pytest.raises(ResourceError, match="unrelated pictures"):
-        use("image_search", {"query": "vintage synthesizer"})
+    _only(monkeypatch, _web=junk, _index=["Vintage synthesizer"])
+    result = use("image_search", {"query": "vintage synthesizer"})
+    assert [r["title"] for r in result["images"]] == ["Vintage synthesizer"]
+    assert "Live search" in result["warning"]
 
 
 def test_partly_related_results_carry_a_warning(monkeypatch):
-    monkeypatch.setattr(image_search, "_web", lambda q, n: [_hit("Vintage dress")] * 10)
+    _only(monkeypatch, _web=["Vintage dress"] * 10)
     assert "warning" in use("image_search", {"query": "vintage synthesizer"})
     assert "warning" not in use("image_search", {"query": "vintage dress"})
 
 
 def test_closest_matches_come_first(monkeypatch):
     titles = ["A vintage map", "Cat", "Vintage synthesizers of the 70s"]
-    monkeypatch.setattr(image_search, "_web", lambda q, n: [_hit(t) for t in titles])
+    _only(monkeypatch, _web=titles)
     found = use("image_search", {"query": "vintage synthesizer"})["images"]
     assert [r["title"] for r in found] == [titles[2], titles[0]]
+
+
+def test_sources_take_turns(monkeypatch):
+    _only(monkeypatch, _web=["cat 1", "cat 2"], _index=["cat a", "cat b"])
+    found = use("image_search", {"query": "cat", "count": 4})["images"]
+    assert [r["title"] for r in found] == ["cat a", "cat 1", "cat b", "cat 2"]
 
 
 def _fake_api(monkeypatch, body, status=200):
@@ -120,21 +133,12 @@ def _fake_api(monkeypatch, body, status=200):
     return seen
 
 
-def test_brave_is_used_when_a_key_is_set(monkeypatch):
-    monkeypatch.setenv("BRAVE_API_KEY", "k")
-    result = {"title": "T", "url": "https://p.com", "properties": {"url": "https://p.com/i.jpg"}}
-    seen = _fake_api(monkeypatch, {"results": [result, {"title": "none", "url": "x"}]})
-    found = use("image_search", {"query": "anything"})
-    assert [r["image"] for r in found["images"]] == ["https://p.com/i.jpg"]
-    assert seen[0].headers["x-subscription-token"] == "k"
-
-
 def test_openverse_keeps_licence_and_credit(monkeypatch):
     row = {"url": "https://o.org/i.jpg", "title": "T", "foreign_landing_url": "https://o.org/p",
            "width": 900, "height": 600, "license": "by", "license_version": "4.0",
            "attribution": "T by A"}  # fmt: skip
     _fake_api(monkeypatch, {"results": [row]})
-    found = use("image_search", {"query": "t", "source": "open_license", "count": 1})["images"]
+    found = image_search._openverse("t", 1)
     assert (found[0]["license"], found[0]["credit"]) == ("by 4.0", "T by A")
 
 
@@ -151,7 +155,8 @@ def test_commons_strips_html_from_credit(monkeypatch):
 def test_rate_limits_are_reported_not_hidden(monkeypatch):
     _fake_api(monkeypatch, {}, status=429)
     with pytest.raises(
-        ResourceError, match="openverse: HTTP 429; commons: HTTP 429; collections: HTTP 429"
+        ResourceError,
+        match="openverse: HTTP 429; commons: HTTP 429; art_institute: HTTP 429; nasa: HTTP 429",
     ):
         use("image_search", {"query": "t", "source": "open_license"})
 
