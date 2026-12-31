@@ -58,6 +58,22 @@ def test_the_larger_version_wins_and_dead_guesses_fall_back(site):
     assert [i["width"] for i in images] == [1800, 300]
 
 
+def test_a_refused_original_is_admitted(site):
+    site.pages["/a-300x200.jpg"] = ("image/jpeg", picture(1, (300, 200)))
+    site.refused.add("/a.jpg")
+    result = use("collect_images", {"urls": [f"{site.url}/a-300x200.jpg"]})
+    assert "smaller copies" in result["note"]
+    assert result["images"][0]["original_refused"]
+
+
+def test_collections_take_turns_and_match_whole_words(monkeypatch):
+    monkeypatch.setattr(image_search, "_nasa", lambda q, n: [{"title": "n1"}, {"title": "n2"}])
+    monkeypatch.setattr(image_search, "_art_institute", lambda q, n: [{"title": "a1"}])
+    assert [r["title"] for r in image_search._collections("x", 9)] == ["a1", "n1", "n2"]
+    rows = [{"title": "Two Birds"}, {"title": "Birdseye"}]
+    assert image_search._titled("bird", rows) == rows[:1]
+
+
 @pytest.mark.parametrize(
     ("rgb", "name"),
     [((200, 30, 30), "red"), ((40, 90, 200), "blue"), ((250, 250, 250), "white"),

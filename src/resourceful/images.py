@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from .net import client, discard_if_empty, fetch, slug
+from .net import REFUSALS, client, discard_if_empty, fetch, slug
 from .originals import originals
 from .registry import ResourceError
 
@@ -52,7 +52,7 @@ def _open(data: bytes) -> tuple[str, tuple[int, int], Image.Image]:
 
 def _get(http: httpx.Client, item: dict[str, Any], min_width: int):
     """The largest version of an image that really exists. None if there isn't a usable one."""
-    best = None
+    best, refused = None, False
     links = dict.fromkeys(link for url in item["urls"] for link in originals(url))
     for url in links:
         try:
@@ -62,11 +62,16 @@ def _get(http: httpx.Client, item: dict[str, Any], min_width: int):
                 info = {**item, "image": url, "width": 0, "height": 0}
                 return info, data, "SVG", None, None
             fmt, size, thumb = _open(data)
+        except httpx.HTTPStatusError as e:
+            refused = refused or e.response.status_code in REFUSALS
+            continue
         except (httpx.HTTPError, httpx.InvalidURL, ResourceError, OSError, ValueError,
                 SyntaxError, Image.DecompressionBombError):  # fmt: skip
             continue
         if best is None or size[0] > best[0]["width"]:
             info = {**item, "image": url, "width": size[0], "height": size[1]}
+            if refused:
+                info["original_refused"] = True
             best = info, data, fmt, thumb, _fingerprint(thumb)
         # Some servers answer a guess with a smaller picture. Only stop at one that's big enough.
         if size[0] >= (item.get("width") or 0) * 0.95:
@@ -187,6 +192,11 @@ def save_images(
         "skipped": skipped,
         "manifest": str(folder / "manifest.json"),
     }
+    if reduced := sum(image.get("original_refused", False) for image in saved):
+        result["note"] = (
+            f"{reduced} of these are smaller copies, because the site refused to hand over the "
+            "original just now. They are marked original_refused in the manifest."
+        )
     folders = Counter(str(Path(image["file"]).parent.as_posix()) for image in saved)
     if set(folders) != {"."}:
         result["folders"] = dict(folders.most_common())

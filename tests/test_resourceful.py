@@ -86,7 +86,7 @@ def _hit(title):
 def test_unrelated_search_results_are_an_error(monkeypatch):
     junk = ["Weather in Georgia", "Teams logo"] * 10
     monkeypatch.setattr(image_search, "_web", lambda q, n: [_hit(t) for t in junk])
-    for library in ("_openverse", "_commons", "_nasa", "_art_institute"):
+    for library in ("_openverse", "_commons", "_collections"):
         monkeypatch.setattr(image_search, library, lambda q, n: [])
     with pytest.raises(ResourceError, match="unrelated pictures"):
         use("image_search", {"query": "vintage synthesizer"})
@@ -150,7 +150,9 @@ def test_commons_strips_html_from_credit(monkeypatch):
 
 def test_rate_limits_are_reported_not_hidden(monkeypatch):
     _fake_api(monkeypatch, {}, status=429)
-    with pytest.raises(ResourceError, match="openverse: HTTP 429; commons: HTTP 429"):
+    with pytest.raises(
+        ResourceError, match="openverse: HTTP 429; commons: HTTP 429; collections: HTTP 429"
+    ):
         use("image_search", {"query": "t", "source": "open_license"})
 
 
