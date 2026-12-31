@@ -25,7 +25,8 @@ def site():
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             kind, body = self.server.pages.get(self.path, (None, b""))
-            self.send_response(200 if kind else 404)
+            missing = 403 if self.path in self.server.refused else 404
+            self.send_response(200 if kind else missing)
             self.send_header("Content-Type", kind or "text/plain")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -34,7 +35,7 @@ def site():
         def log_message(self, *args): ...
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    server.pages = {}
+    server.pages, server.refused = {}, set()
     server.url = f"http://127.0.0.1:{server.server_port}"
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server

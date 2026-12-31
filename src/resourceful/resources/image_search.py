@@ -2,6 +2,8 @@
 
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
+from itertools import zip_longest
 from typing import Annotated, Any, Literal
 from urllib.parse import unquote, urlsplit
 
@@ -140,10 +142,26 @@ def _art_institute(query: str, count: int) -> list[dict[str, Any]]:
     return _titled(query, found)[:count]
 
 
+def _collections(query: str, count: int) -> list[dict[str, Any]]:
+    """Two very different collections, taken in turn, so neither drowns out the other."""
+    with ThreadPoolExecutor(2) as pool:
+        jobs = [pool.submit(source, query, count) for source in (_art_institute, _nasa)]
+    answers, failure = [], None
+    for job in jobs:
+        try:
+            answers.append(job.result())
+        except (httpx.HTTPError, ResourceError, KeyError, ValueError) as e:
+            failure = e
+    if failure and not any(answers):
+        raise failure
+    return [r for pair in zip_longest(*answers) for r in pair if r][:count]
+
+
 def _titled(query: str, results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Museum search is generous. Keep only what names the subject."""
     words = {w.removesuffix("s") for w in re.findall(r"\w{3,}", query.lower())}
-    return [r for r in results if not words or any(w in r["title"].lower() for w in words)]
+    pattern = re.compile("|".join(rf"\b{re.escape(w)}(s|es)?\b" for w in words) or "")
+    return [r for r in results if pattern.search(r["title"].lower())]
 
 
 def _on_topic(query: str, results: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -240,7 +258,7 @@ def search(
         )
     main = {"web": [*keyed, _web], "google": [_google], "open_license": []}[source]
     found, problems, blocked = [], [], False
-    open_sources = [_openverse, _commons, _nasa, _art_institute]
+    open_sources = [_openverse, _commons, _collections]
     for provider in main if source == "google" else [*main, *open_sources]:
         # One good whole-web answer is enough. The open libraries are pooled, or fill in.
         if len(found) >= count or (found and source == "web"):
@@ -370,9 +388,9 @@ def collect_images(
 
 @resource("picture", "photo", "scrape", "gallery", "website", "all", "bulk", "save", "original",
           "full size", "every", "site", checks=[
-    Check("one page", {"url": "https://en.wikipedia.org/wiki/Lighthouse", "count": 12,
+    Check("one page", {"url": "https://www.nasa.gov/", "count": 12,
                        "sort_by": "shape"},
-          lambda r: r["saved"] == 12 and max(i["width"] for i in r["images"]) > 1500
+          lambda r: r["saved"] == 12 and max(i["width"] for i in r["images"]) > 3000
           and "landscape" in r["folders"]),
     Check("whole site", {"url": "https://books.toscrape.com/", "pages": 3, "count": 25,
                          "min_width": 100}, lambda r: r["saved"] >= 15 and r["pages_read"] >= 2),
