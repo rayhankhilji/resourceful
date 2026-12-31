@@ -52,7 +52,7 @@ def main() -> None:
     ]
     data = {"objects": OBJECTS, "tools": tools}
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-    (PUBLIC / "tools.js").write_text(f"window.TOOLS={text}\n")
+    (PUBLIC / "tools.js").write_text(f"window.TOOLS={text}\n", "utf-8")
     shutil.copytree(ROOT / "brand/objects", PUBLIC / "objects", dirs_exist_ok=True)
     for name in ("crow-standing", "crow-empty"):
         shutil.copy(ROOT / f"brand/{name}.svg", PUBLIC / f"{name}.svg")
@@ -61,14 +61,18 @@ def main() -> None:
         checks = [
             [m[2], m[3], {"✅": 1, "🚧": 2, "❌": 3}[m[1]]]
             for m in re.finditer(
-                r"^(✅|🚧|❌) (\w+): (.+?) \([\d.]+s\)", Path(sys.argv[1]).read_text(), re.MULTILINE
+                r"^(✅|🚧|❌) (\w+): (.+?) \([\d.]+s\)",
+                Path(sys.argv[1]).read_text("utf-8"),
+                re.MULTILINE,
             )
         ]
         file = PUBLIC / "data.js"
-        old = file.read_text()
+        old = file.read_text("utf-8")
         before, _, after = old.partition('"checks":')
         _, end = json.JSONDecoder().raw_decode(after)
-        file.write_text(before + '"checks":' + json.dumps(checks, ensure_ascii=False) + after[end:])
+        file.write_text(
+            before + '"checks":' + json.dumps(checks, ensure_ascii=False) + after[end:], "utf-8"
+        )
         print(sum(c[2] == 1 for c in checks), "of", len(checks), "checks working")
 
 
