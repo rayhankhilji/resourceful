@@ -9,7 +9,7 @@ import anyio
 import pytest
 from mcp import Client, types
 
-from resourceful import registry
+from resourceful import meaning, registry
 from resourceful.borrowed import catalogue, runner
 from resourceful.cli import main
 from resourceful.registry import NotAllowed, ResourceError, find, use
@@ -193,3 +193,16 @@ def test_everything_costs_the_agent_almost_no_context():
     upfront = "".join(t.model_dump_json(exclude_none=True) for t in listed.tools)
     assert len(upfront + (server.instructions or "")) < 2_400  # about 600 tokens
     assert sum(len(c.text) for c in found.content) < 2_400
+
+
+def test_find_understands_questions_that_share_no_words():
+    assert registry.find("what did this website look like in 2015")[0].name == "old_page"
+    assert registry.find("when did they mention pricing in this talk")[0].name == "search_videos"
+
+
+def test_the_meanings_file_matches_the_tools():
+    known = meaning.model().known
+    asks = [ask for entry in registry.entries() for ask in entry.asks]
+    assert len(known) == len(asks), "run scripts/search/build.py"
+    for i in range(0, len(asks), 97):
+        assert known[i] @ meaning.model().vector(asks[i]) > 0.99, asks[i]

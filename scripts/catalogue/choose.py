@@ -226,6 +226,15 @@ def cleaned(text: str) -> str:
     return text if text.endswith((".", "…", "!", "?")) or not text else text + "."
 
 
+def credit(author: str, source: str) -> str:
+    """Who made it: the name they published, or the owner of the repository if they left a blank."""
+    name = " ".join(re.sub(r"[<(].*", "", author).split())[:60]
+    if name.lower() not in ("", "your name", "author", "claude code"):
+        return name
+    owner = re.match(r"https://(?:github|gitlab)\.com/([^/]+)", source)
+    return owner[1] if owner else ""
+
+
 def credits(rows: list[dict]) -> str:
     lines = [
         "# Borrowed tools",
@@ -276,14 +285,15 @@ def main() -> None:
         if isinstance(r, str):
             print("left out:", c["name"], "-", r)
             continue
+        address = re.sub(r"^(git\+)?(git|ssh|http|https)://(git@)?|\.git$", "", r["repo"])
+        source = f"https://{address}"
         row = {
             "name": r["name"],
             "kind": r["kind"],
             "category": category[r["name"]],
             "about": words.get(r["name"]) or cleaned(r["desc"]),
-            "author": " ".join(re.sub(r"[<(].*", "", r["author"]).split())[:60],
-            "source": "https://"
-            + re.sub(r"^(git\+)?(git|ssh|http|https)://(git@)?|\.git$", "", r["repo"]),
+            "author": credit(r["author"], source),
+            "source": source,
             "version": r["version"],
             "integrity": r["integrity"],
             "command": r["command"],

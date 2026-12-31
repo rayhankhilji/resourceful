@@ -20,7 +20,7 @@ from resourceful.server import server
         ("download a video from x", "download_video"),
         ("save this youtube video as mp3", "download_video"),
         ("thumbnails from a youtube channel", "youtube_thumbnails"),
-        ("find photos of lighthouses", "collect_images"),
+        ("find photos of lighthouses", "image_search"),
         ("company logo and colors", "brand_kit"),
         ("all images on a web page", "page_images"),
     ],
