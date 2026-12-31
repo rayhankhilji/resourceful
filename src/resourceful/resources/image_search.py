@@ -11,9 +11,10 @@ from ddgs.exceptions import DDGSException
 from pydantic import Field
 
 from ..images import save_images
-from ..net import client, new_folder, web_url
-from ..registry import ResourceError, resource
+from ..net import REFUSALS, client, fetch, new_folder, web_url
+from ..registry import Blocked, Check, ResourceError, resource
 
+API_BYTES = 20_000_000
 Source = Literal["web", "open_license"]
 SOURCE_HELP = (
     "'web' searches everything but licences are unknown; "
@@ -48,11 +49,12 @@ def _web(query: str, count: int) -> list[dict[str, Any]]:
 def _brave(query: str, count: int) -> list[dict[str, Any]]:
     """The official Brave Search API. Used for web search whenever BRAVE_API_KEY is set."""
     with client(headers={"X-Subscription-Token": os.environ["BRAVE_API_KEY"]}) as http:
-        response = http.get(
+        response = fetch(
+            http,
             "https://api.search.brave.com/res/v1/images/search",
+            API_BYTES,
             params={"q": query, "count": min(count, 200)},
         )
-        response.raise_for_status()
     found = []
     for r in response.json()["results"]:
         image = r.get("properties") or {}
@@ -85,11 +87,7 @@ def _on_topic(query: str, results: list[dict[str, Any]]) -> list[dict[str, Any]]
         scored.append((sum(w in text for w in words), r))
     related = [(score, r) for score, r in scored if score]
     if len(related) < 0.3 * len(results):
-        raise ResourceError(
-            "The free image search is returning unrelated pictures to this network right now, so "
-            "nothing was returned. Try again later, try source='open_license', or ask the user to "
-            "set BRAVE_API_KEY, which is reliable on cloud machines."
-        )
+        raise Blocked("it is returning unrelated pictures to this network")
     return [r for _, r in sorted(related, key=lambda pair: -pair[0])]
 
 
@@ -98,14 +96,17 @@ def _openverse(query: str, count: int) -> list[dict[str, Any]]:
     with client() as http:
         # Without an account Openverse allows 20 results a page.
         for page in range(1, min(-(-count // 20), 12) + 1):
-            response = http.get(
-                "https://api.openverse.org/v1/images/",
-                params={"q": query, "page": page, "page_size": 20},
-            )
-            if response.is_error:
+            try:
+                response = fetch(
+                    http,
+                    "https://api.openverse.org/v1/images/",
+                    API_BYTES,
+                    params={"q": query, "page": page, "page_size": 20},
+                )
+            except httpx.HTTPError:
                 if found:
                     break
-                response.raise_for_status()
+                raise
             results = response.json()["results"]
             found += [
                 {
@@ -132,8 +133,7 @@ def _commons(query: str, count: int) -> list[dict[str, Any]]:
     }  # fmt: skip
     # Wikimedia asks automated clients to say so.
     with client(headers={"User-Agent": "image-search-client/0.1"}) as http:
-        response = http.get("https://commons.wikimedia.org/w/api.php", params=params)
-        response.raise_for_status()
+        response = fetch(http, "https://commons.wikimedia.org/w/api.php", API_BYTES, params=params)
     pages = response.json().get("query", {}).get("pages", {}).values()
     found = []
     for page in sorted(pages, key=lambda p: p["index"]):
@@ -152,39 +152,57 @@ def _commons(query: str, count: int) -> list[dict[str, Any]]:
     return found
 
 
-def search(query: str, count: int, source: Source, min_width: int = 0) -> list[dict[str, Any]]:
-    if source == "open_license":
-        providers = [_openverse, _commons]
-    else:
-        providers = [_brave if os.environ.get("BRAVE_API_KEY") else _web]
-    found, problems = [], []
-    for provider in providers:
-        if len(found) >= count:
+def search(
+    query: str, count: int, source: Source, min_width: int = 0
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Ask each provider in turn until there are enough. Returns results and any warning."""
+    main = [_brave if os.environ.get("BRAVE_API_KEY") else _web] if source == "web" else []
+    found, problems, blocked = [], [], False
+    for provider in [*main, _openverse, _commons]:
+        if len(found) >= count or (found and provider not in main and source == "web"):
             break
+        name = provider.__name__.strip("_")
         try:
-            found += provider(query, count - len(found))
+            results = provider(query, count - len(found))
+            found += _on_topic(query, results) if provider is _web else results
+        except Blocked as e:
+            blocked = True
+            problems.append(f"{name}: {e}")
+        except httpx.HTTPStatusError as e:
+            blocked = blocked or e.response.status_code in REFUSALS
+            problems.append(f"{name}: HTTP {e.response.status_code}")
         except (httpx.HTTPError, DDGSException, KeyError, ValueError) as e:
-            reason = f"HTTP {e.response.status_code}" if isinstance(e, httpx.HTTPStatusError) else e
-            problems.append(f"{provider.__name__.strip('_')}: {reason}")
+            problems.append(f"{name}: {type(e).__name__} {e}")
+    if not found and problems:
+        message = f"Image search isn't working from this network right now ({'; '.join(problems)})."
+        if source == "web" and not os.environ.get("BRAVE_API_KEY"):
+            message += " Setting BRAVE_API_KEY makes it dependable on cloud machines."
+        raise (Blocked if blocked else ResourceError)(message)
     if not found:
-        if problems:
-            raise ResourceError("Image search is failing right now. " + "; ".join(problems))
         raise ResourceError(f"No images found for {query!r}. Try fewer or broader words.")
-    if providers == [_web]:
-        found = _on_topic(query, found)
-    return [r for r in found if not r["width"] or r["width"] >= min_width]
+    warning = None
+    if problems and source == "web":
+        warning = "Whole-web search is unavailable, so these come from open-licence libraries only."
+    return [r for r in found if not r["width"] or r["width"] >= min_width], warning
 
 
-def _warning(query: str, results: list[dict[str, Any]]) -> dict[str, str]:
+def _warnings(query: str, results: list[dict[str, Any]], warning: str | None) -> dict[str, str]:
     """Titles can't tell a stormy lighthouse from a sunny one, so ask the agent to look."""
     words = {w.removesuffix("s") for w in re.findall(r"\w{3,}", query.lower())}
     full = sum(all(w in f"{r['title']} {r['page']}".lower() for w in words) for r in results)
-    if full >= len(results) / 2:
-        return {}
-    return {"warning": "Most results mention only part of the query. Look before using them."}
+    partial = "Most results mention only part of the query. Look before using them."
+    found = [w for w in (warning, partial if full < len(results) / 2 else None) if w]
+    return {"warning": " ".join(found)} if found else {}
 
 
-@resource("picture", "photo", "illustration", "google", "stock", "reference", "find", "url")
+def _matches(key: str, count: int):
+    return lambda r: (
+        r[key] >= count and sum("lighthouse" in str(i).lower() for i in r["images"]) >= count * 0.6
+    )
+
+
+@resource("picture", "photo", "illustration", "google", "stock", "reference", "find", "url",
+          checks=[Check("whole web", {"query": "lighthouse", "count": 30}, _matches("count", 30))])  # fmt: skip
 def image_search(
     query: Annotated[str, Field(description="What to look for", min_length=1)],
     count: Annotated[int, Field(description="How many results", ge=1, le=200)] = 30,
@@ -196,12 +214,17 @@ def image_search(
     Each result has the image URL, size, title and the page it came from. To see or keep them,
     use collect_images instead.
     """
-    results = search(query, count, source, min_width)[:count]
-    return {"count": len(results), **_warning(query, results), "images": results}
+    results, warning = search(query, count, source, min_width)
+    results = results[:count]
+    return {"count": len(results), **_warnings(query, results, warning), "images": results}
 
 
 @resource("picture", "photo", "download", "dataset", "moodboard", "stock", "reference", "search",
-          "save", "bulk")  # fmt: skip
+          "save", "bulk", checks=[
+    Check("whole web", {"query": "lighthouse in a storm", "count": 12}, _matches("saved", 12)),
+    Check("open licence", {"query": "lighthouse", "count": 6, "source": "open_license"},
+          lambda r: r["saved"] == 6 and all(i["license"] != "unknown" for i in r["images"])),
+])  # fmt: skip
 def collect_images(
     query: Annotated[str | None, Field(description="What to look for")] = None,
     urls: Annotated[
@@ -224,7 +247,7 @@ def collect_images(
         items = [{"urls": [web_url(u)], "title": u.split("?")[0].rsplit("/", 1)[-1]} for u in urls]
         return save_images(items, new_folder(folder, "images"), count)
     # Some links are always dead, so look at more candidates than needed.
-    results = search(query, count * 2 + 10, source, min_width)
+    results, warning = search(query, count * 2 + 10, source, min_width)
     items = [{**r, "urls": [r["image"]]} for r in results]
     result = save_images(items, new_folder(folder, query), count, min_width)
-    return {"query": query, **_warning(query, result["images"]), **result}
+    return {"query": query, **_warnings(query, result["images"], warning), **result}

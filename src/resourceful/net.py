@@ -2,12 +2,13 @@
 
 import os
 import re
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 
-from .registry import ResourceError
+from .registry import Blocked, ResourceError
 
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
@@ -32,8 +33,31 @@ def web_url(url: str) -> str:
     return url
 
 
-def fetch(http: httpx.Client, url: str, max_bytes: int, **kwargs) -> httpx.Response:
-    """GET that gives up once the body passes max_bytes. The body is in response.content."""
+REFUSALS = (401, 403, 429)
+TEMPORARY = (500, 502, 503, 504)
+
+
+def fetch(
+    http: httpx.Client, url: str, max_bytes: int, attempts: int = 3, **kwargs
+) -> httpx.Response:
+    """GET that retries passing faults and gives up once the body passes max_bytes.
+
+    A refusal is an answer, not a fault, so it is never retried.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            return _fetch_once(http, url, max_bytes, **kwargs)
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code not in TEMPORARY or attempt == attempts:
+                raise
+        except httpx.TransportError:
+            if attempt == attempts:
+                raise
+        time.sleep(0.5 * 2**attempt)
+    raise AssertionError("unreachable")
+
+
+def _fetch_once(http: httpx.Client, url: str, max_bytes: int, **kwargs) -> httpx.Response:
     with http.stream("GET", url, **kwargs) as response:
         response.raise_for_status()
         body = bytearray()
@@ -51,7 +75,12 @@ def fetch_page(http: httpx.Client, url: str) -> httpx.Response:
     try:
         return fetch(http, url, 15_000_000)
     except httpx.HTTPStatusError as e:
-        raise ResourceError(f"{url} answered with HTTP {e.response.status_code}") from None
+        code = e.response.status_code
+        if code in REFUSALS:
+            raise Blocked(
+                f"{url} refused the request (HTTP {code}). Retrying won't help."
+            ) from None
+        raise ResourceError(f"{url} answered with HTTP {code}") from None
     except httpx.HTTPError as e:
         raise ResourceError(f"Could not load {url}: {type(e).__name__} {e}".strip()) from None
 

@@ -1,0 +1,51 @@
+name: Health
+
+# Uses every resource against the real websites, from a cloud machine, once a day.
+# Keeps one "Health report" issue open for as long as anything isn't working.
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency: health
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - run: pipx install uv
+      # Users install the newest dependencies, so test with those and not the lockfile.
+      - run: uv sync --upgrade
+      - name: Check every resource
+        id: check
+        env:
+          BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
+        run: |
+          set +e
+          uv run --no-sync resourceful check --markdown > report.md
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Update the health report issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CODE: ${{ steps.check.outputs.code }}
+        run: |
+          issue=$(gh issue list --state open --search 'in:title "Health report"' --json number,title \
+            --jq 'map(select(.title == "Health report"))[0].number // empty')
+          if [ "$CODE" = 0 ]; then
+            if [ -n "$issue" ]; then gh issue close "$issue" --comment "Everything works again."; fi
+          elif [ -n "$issue" ]; then
+            gh issue edit "$issue" --body-file report.md
+          else
+            gh issue create --title "Health report" --body-file report.md
+          fi
+      # 3 means a site refused this machine. Anything else is ours to fix, so turn red.
+      - if: steps.check.outputs.code != '0' && steps.check.outputs.code != '3'
+        run: exit 1
