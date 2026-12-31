@@ -38,7 +38,7 @@ def _get(http: httpx.Client, item: dict[str, Any], min_width: int):
     for url in item["urls"]:
         try:
             referer = {"Referer": item["page"]} if item.get("page") else {}
-            data = fetch(http, url, MAX_BYTES, headers=referer).content
+            data = fetch(http, url, MAX_BYTES, attempts=2, headers=referer).content
             with Image.open(io.BytesIO(data)) as image:
                 if image.format not in EXTENSIONS or image.width < min_width:
                     continue
@@ -106,7 +106,7 @@ def save_images(
         "skipped": skipped,
         "manifest": str(folder / "manifest.json"),
         "preview": str(sheet),
-        "images": saved,
+        "images": [{**image, "file": str(folder / image["file"])} for image in saved],
     }
 
 

@@ -9,7 +9,7 @@ from pydantic import Field
 
 from ..images import save_images
 from ..net import new_folder, web_url
-from ..registry import ResourceError, resource
+from ..registry import Check, ResourceError, resource
 from .video import base_options, explain
 
 
@@ -27,7 +27,17 @@ def channel_url(channel: str) -> str:
     return f"https://www.youtube.com/{match[1]}"
 
 
-@resource("yt", "channel", "cover", "inspiration", "titles", "views")
+def _sharp(count: int):
+    return lambda r: r["saved"] == count and all(i["width"] >= 480 for i in r["images"])
+
+
+CHECKS = [
+    Check("newest videos", {"channel": "@veritasium", "count": 12}, _sharp(12)),
+    Check("shorts", {"channel": "@MrBeast", "count": 5, "kind": "shorts"}, _sharp(5)),
+]
+
+
+@resource("yt", "channel", "cover", "inspiration", "titles", "views", checks=CHECKS)
 def youtube_thumbnails(
     channel: Annotated[str, Field(description="Channel URL or @handle")],
     count: Annotated[int, Field(description="How many, newest first", ge=1, le=500)] = 30,

@@ -4,8 +4,11 @@ import importlib
 import inspect
 import pkgutil
 import re
+import sys
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, ValidationError, create_model
@@ -15,6 +18,22 @@ class ResourceError(Exception):
     """Something the agent should read and act on, so the message must say what to do next."""
 
 
+class Blocked(ResourceError):
+    """The site answered, and said no: a login wall, a rate limit, a bot check."""
+
+
+BLOCKED_EXIT = 3
+
+
+@dataclass(frozen=True)
+class Check:
+    """A real call and what a good answer looks like. `resourceful check` runs these."""
+
+    name: str
+    params: dict[str, Any]
+    expect: Callable[[dict[str, Any]], bool]
+
+
 @dataclass(frozen=True)
 class Resource:
     name: str
@@ -22,6 +41,7 @@ class Resource:
     tags: tuple[str, ...]
     fn: Callable[..., dict[str, Any]]
     params: type[BaseModel]
+    checks: tuple[Check, ...]
 
     @property
     def summary(self) -> str:
@@ -41,10 +61,15 @@ _resources: dict[str, Resource] = {}
 _loaded = False
 
 
-def resource(*tags: str):
-    """Register a function. Its name, docstring and type hints become the documentation."""
+def resource(*tags: str, checks: list[Check]):
+    """Register a function. Its name, docstring and type hints become the documentation.
+
+    `checks` is required: a resource nobody can prove works doesn't get in.
+    """
 
     def register(fn):
+        if not checks:
+            raise RuntimeError(f"{fn.__name__} needs at least one check")
         if fn.__name__ in _resources:
             raise RuntimeError(f"Two resources are called {fn.__name__!r}")
         fields = {
@@ -53,7 +78,7 @@ def resource(*tags: str):
         }
         params = create_model(fn.__name__, __config__=ConfigDict(extra="forbid"), **fields)
         _resources[fn.__name__] = Resource(
-            fn.__name__, inspect.cleandoc(fn.__doc__ or ""), tags, fn, params
+            fn.__name__, inspect.cleandoc(fn.__doc__ or ""), tags, fn, params, tuple(checks)
         )
         return fn
 
@@ -111,4 +136,30 @@ def use(name: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         )
         accepted = ", ".join(found.params.model_fields)
         raise ResourceError(f"{name}: {problems}. Accepted params: {accepted}") from None
-    return found.fn(**{field: getattr(valid, field) for field in found.params.model_fields})
+    try:
+        result = found.fn(**{field: getattr(valid, field) for field in found.params.model_fields})
+        _verify_files(result)
+    except ResourceError:
+        raise
+    except Exception as e:
+        traceback.print_exc(file=sys.stderr)
+        raise ResourceError(
+            f"{name} hit a bug in Resourceful ({type(e).__name__}: {e}). Your params were fine, so "
+            "changing them is unlikely to help. Tell the user it failed."
+        ) from e
+    return result
+
+
+def _verify_files(value: Any) -> None:
+    """Never hand an agent a path to a file that is missing or empty."""
+    if isinstance(value, list):
+        for item in value:
+            _verify_files(item)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if key in ("file", "manifest", "preview"):
+                path = Path(item)
+                if not path.is_absolute() or not path.is_file() or not path.stat().st_size:
+                    raise ResourceError(f"The {key} was not saved correctly: {item}")
+            else:
+                _verify_files(item)

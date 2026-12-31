@@ -243,23 +243,3 @@ def test_mcp_round_trip(site):
     assert [c.type for c in used.content] == ["text", "image"]
     assert failed.is_error
     assert "Available:" in failed.content[0].text
-
-
-# Real websites. Run with: uv run pytest -m live
-
-
-@pytest.mark.live
-@pytest.mark.parametrize(
-    ("name", "params"),
-    [
-        ("download_video", {"url": "https://www.youtube.com/watch?v=jNQXAC9IVRw"}),
-        ("download_video", {"url": "https://x.com/SpaceX/status/1845442658397049011"}),
-        ("youtube_thumbnails", {"channel": "@veritasium", "count": 5}),
-        ("collect_images", {"query": "lighthouse in a storm", "count": 5}),
-        ("collect_images", {"query": "lighthouse", "count": 5, "source": "open_license"}),
-        ("page_images", {"url": "https://www.theverge.com"}),
-        ("brand_kit", {"site": "stripe.com"}),
-    ],
-)
-def test_live(name, params):
-    assert use(name, params)
