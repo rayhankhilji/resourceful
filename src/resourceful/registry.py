@@ -3,6 +3,7 @@
 import functools
 import importlib
 import inspect
+import json
 import pkgutil
 import sys
 import traceback
@@ -13,7 +14,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, ValidationError, create_model
 
-from . import search
+from . import meaning, search
 from .borrowed import catalogue
 
 
@@ -131,28 +132,49 @@ def describe_params(params: type[BaseModel]) -> str:
     return "\n".join(parts)
 
 
-@functools.cache
-def _index() -> search.Index:
+def entries() -> list[search.Entry]:
+    """Everything `find` looks through, in a fixed order that words/meaning.bin relies on."""
+    asks = json.loads((Path(__file__).parent / "words/asks.json").read_text("utf-8"))
     ours = [
-        (r.name, [(4, r.name.replace("_", " ")), (3, " ".join(r.tags)), (1.5, r.description)], 2.2)
+        search.Entry(
+            r.name,
+            ((4, r.name.replace("_", " ")), (3, " ".join(r.tags)), (1.5, r.description)),
+            f"{r.name.replace('_', ' ')}. {r.description}",
+            tuple(asks.get(r.name, ())),
+            ours=True,
+        )
         for r in all_resources().values()
     ]
-    borrowed = [
-        (t.name, [(4, t.name.replace("mcp", " ").replace("server", " ")), (3, t.about), (1, t.category),
-                  (0.8, " ".join(t.advertises).replace("_", " "))], 1)
-        for t in catalogue.all_tools().values()
-    ]  # fmt: skip
-    return search.build(ours + borrowed)
+    borrowed = []
+    for t in catalogue.all_tools().values():
+        name = t.name.replace("mcp", " ").replace("server", " ")
+        offers = " ".join(t.advertises).replace("_", " ")
+        texts = ((4, name), (3, t.about), (1, t.category), (0.8, offers))
+        about = f"{name}. {t.about} {t.category}"
+        borrowed.append(search.Entry(t.name, texts, about, tuple(asks.get(t.name, ()))))
+    return ours + borrowed
+
+
+@functools.cache
+def _index() -> search.Index:
+    listed, known = entries(), meaning.model().known
+    # The vectors only fit the list they were made for. For any other, work them out again.
+    fits = len(known) == sum(len(e.asks) for e in listed)
+    return search.Index(listed, known if fits else None)
+
+
+def match(query: str, limit: int = 5) -> list[search.Match]:
+    return _index().find(query, limit)
 
 
 def find(query: str = "", limit: int = 5) -> list[Resource | catalogue.Tool]:
     """Best matches first, ours and borrowed. An empty query returns all of ours."""
-    if not search.words(query):
+    if not query.strip():
         return list(all_resources().values())
     everything = all_resources() | catalogue.all_tools()
     if query.strip() in everything:
         return [everything[query.strip()]]
-    return [everything[name] for name in _index().find(query, limit)]
+    return [everything[m.name] for m in match(query, limit)]
 
 
 def borrowed(name: str) -> tuple[catalogue.Tool, str | None] | None:

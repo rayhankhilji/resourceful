@@ -1,15 +1,30 @@
-"""Find the right tool from a few plain words, across everything we have."""
+"""Find the right tool from a few plain words, across everything we have.
+
+Two judges score every tool. One counts shared words, where rare words matter most. The other compares
+meanings, against sentences written in advance for each tool: the ways people ask for what it does.
+"""
 
 import math
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from typing import NamedTuple
 
-_IGNORED = frozenset(
-    {"a", "an", "and", "any", "for", "from", "get", "i", "in", "is", "it", "me", "my", "need"}
-    | {"of", "on", "or", "the", "to", "want", "with", "find", "show", "please", "can", "you"}
-    | {"use", "using", "tool", "mcp", "server", "all", "what", "how", "this", "that", "do"}
+from .lib.lazy import Lazy
+from .meaning import model
+
+np = Lazy("numpy")
+
+# Below this, the best match is more likely a guess than an answer. Set with scripts/search/score.py.
+SURE = 1.15
+
+_FILLER = (
+    "a about all am an and any are as at be been but by can could did do does for from get give go had has "
+    "have how i if in into is it its just let like ll m mcp me my need no not of on one or our out please re "
+    "s server should show so some t tell than that the their them then there these they this to too tool up us "
+    "use using ve want was we were what when where which who whose why will with would you your find"
 )
+_IGNORED = frozenset(_FILLER.split())
 # Said about almost anything, so they only break ties.
 _VAGUE = frozenset(
     {
@@ -49,44 +64,71 @@ def words(text: str) -> list[str]:
     return found
 
 
-@dataclass
+@dataclass(frozen=True)
+class Entry:
+    name: str
+    texts: tuple[tuple[float, str], ...]  # What it is, with how much a shared word counts.
+    about: str
+    asks: tuple[str, ...]
+    ours: bool = False
+
+
+class Match(NamedTuple):
+    name: str
+    score: float
+
+    @property
+    def sure(self) -> bool:
+        return self.score >= SURE
+
+
 class Index:
-    """Weighted word counts per entry, scored so that rare words matter most."""
+    def __init__(self, entries: Iterable[Entry], known: "np.ndarray | None" = None):
+        """`known` holds the vectors of every ask in order, when they were worked out in advance."""
+        self.names, self.ours, self.weights = [], [], []
+        self.seen_in: dict[str, int] = {}
+        owners, asks, abouts = [], [], []
+        for at, entry in enumerate(entries):
+            self.names.append(entry.name)
+            self.ours.append(entry.ours)
+            abouts.append(entry.about)
+            asks += entry.asks
+            owners += [at] * len(entry.asks)
+            weights: dict[str, float] = {}
+            for weight, text in (*entry.texts, (1.5 if entry.ours else 2, " ".join(entry.asks))):
+                for word in set(words(text)):
+                    weights[word] = max(weights.get(word, 0), weight * (1.3 if entry.ours else 1))
+            for word in weights:
+                self.seen_in[word] = self.seen_in.get(word, 0) + 1
+            self.weights.append(weights)
+        self.owners = np.array(owners, dtype=int)
+        self.asks = known if known is not None else np.array([model().vector(a) for a in asks])
+        self.abouts = np.array([model().vector(a) for a in abouts])
 
-    entries: dict[str, dict[str, float]] = field(default_factory=dict)
-    seen_in: dict[str, int] = field(default_factory=dict)
-
-    def add(self, key: str, *parts: tuple[float, str], boost: float = 1) -> None:
-        weights: dict[str, float] = {}
-        for weight, text in parts:
-            for word in set(words(text)):
-                weights[word] = max(weights.get(word, 0), weight * boost)
-        for word in weights:
-            self.seen_in[word] = self.seen_in.get(word, 0) + 1
-        self.entries[key] = weights
-
-    def find(self, query: str, limit: int) -> list[str]:
+    def _by_words(self, query: str) -> "np.ndarray":
         asked = set(words(query))
         rarity = {
-            w: math.log(1 + len(self.entries) / self.seen_in[w]) * (0.4 if w in _VAGUE else 1)
+            w: math.log(1 + len(self.names) / self.seen_in[w]) * (0.4 if w in _VAGUE else 1)
             for w in asked
             if w in self.seen_in
         }
-        scored = []
-        for key, weights in self.entries.items():
-            hits = [(w, weights[w] * r) for w, r in rarity.items() if w in weights]
-            if hits:
-                # Matching more of what was asked beats matching one word very well.
-                covered = len(hits) / len(asked)
-                scored.append((-sum(s for _, s in hits) * covered, key))
-        if not scored:
-            return []
-        best = min(scored)[0]
-        return [key for score, key in sorted(scored)[:limit] if score <= best * 0.25]
+        scores = np.zeros(len(self.names))
+        for at, weights in enumerate(self.weights):
+            hits = [weights[w] * r for w, r in rarity.items() if w in weights]
+            # Matching more of what was asked beats matching one word very well.
+            scores[at] = sum(hits) * len(hits) / len(asked) if hits else 0
+        return scores / (scores.max() + 8)
 
+    def _by_meaning(self, query: str) -> "np.ndarray":
+        meant = model().vector(query)
+        closest = np.zeros(len(self.names))
+        np.maximum.at(closest, self.owners, self.asks @ meant)
+        return closest + 0.5 * (self.abouts @ meant)
 
-def build(rows: Iterable[tuple[str, list[tuple[float, str]], float]]) -> Index:
-    index = Index()
-    for key, parts, boost in rows:
-        index.add(key, *parts, boost=boost)
-    return index
+    def find(self, query: str, limit: int) -> list[Match]:
+        """Best first. Ties go to our own tools."""
+        scores = self._by_meaning(query) + 0.8 * self._by_words(query) + 0.05 * np.array(self.ours)
+        best = np.argsort(-scores, kind="stable")[:limit]
+        # Far behind the best is noise, and every extra result costs the agent context.
+        floor = scores[best[0]] * 0.6
+        return [Match(self.names[i], float(scores[i])) for i in best if scores[i] >= floor]
