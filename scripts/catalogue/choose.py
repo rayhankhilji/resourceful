@@ -257,15 +257,15 @@ def credits(rows: list[dict]) -> str:
 
 def main() -> None:
     folder = Path(__file__).parent
-    npm, listed = (json.loads(Path(p).read_text()) for p in sys.argv[1:3])
+    npm, listed = (json.loads(Path(p).read_text("utf-8")) for p in sys.argv[1:3])
     node, python = candidates(npm, listed)
     everything = {c["name"]: c for c in node + python}
     if sys.argv[3:] == ["--review"]:
         for c in everything.values():
             print(c["downloads"], c["name"], "|", c["desc"][:120])
         return
-    picks = json.loads((folder / "picks.json").read_text())
-    words = json.loads((folder / "descriptions.json").read_text())
+    picks = json.loads((folder / "picks.json").read_text("utf-8"))
+    words = json.loads((folder / "descriptions.json").read_text("utf-8"))
     category = {name: group for group, names in picks.items() for name in names}
     wanted = [everything[n] for n in category if n in everything]
     print("no longer published:", [n for n in category if n not in everything])
@@ -296,8 +296,8 @@ def main() -> None:
     rows.sort(key=lambda r: (r["category"], r["name"].lower()))
     target = folder.parents[1] / "src/resourceful/borrowed/catalogue.json"
     lines = ",\n".join(json.dumps(r, ensure_ascii=False) for r in rows)
-    target.write_text(f'{{"released_before": "{BEFORE[:10]}", "tools": [\n{lines}\n]}}\n')
-    (folder.parents[1] / "BORROWED.md").write_text(credits(rows))
+    target.write_text(f'{{"released_before": "{BEFORE[:10]}", "tools": [\n{lines}\n]}}\n', "utf-8")
+    (folder.parents[1] / "BORROWED.md").write_text(credits(rows), "utf-8")
     print(len(rows), "tools,", target.stat().st_size // 1000, "KB")
 
 

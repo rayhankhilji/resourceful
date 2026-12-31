@@ -304,7 +304,7 @@ def brand_kit(
             path = target / f"{len(logos) + 1}-{kind.replace(' ', '-')}"
             if source.startswith("<svg"):
                 path = path.with_suffix(".svg")
-                path.write_text(source)
+                path.write_text(source, "utf-8")
                 logos.append({"kind": kind, "file": str(path), "url": None})
                 continue
             try:
