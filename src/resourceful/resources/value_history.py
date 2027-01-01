@@ -26,8 +26,8 @@ def _day(stamp: str) -> str:
 
 @resource("timeline", "over", "years", "changed", "trend", "price", "track", "past", "graph", "chart",
           "used", "archive", "wayback", "since", "growth", "time", checks=[
-    Check("Python versions", {"url": "https://www.python.org/downloads/", "since": "2017", "value": "3.10.4", "until": "20230415", "copies": 5},
-          lambda r: len(r["history"]) >= 4 and all(h["value"].startswith("3.") for h in r["history"])),
+    Check("Python versions", {"url": "https://www.python.org/downloads/", "since": "2015", "value": "3.6.3", "until": "20171215", "copies": 5},
+          lambda r: (v := [h["value"] for h in r["history"] if h["value"]])[-1] == "3.6.3" and len(v) >= 3 and all(x.startswith("3.") for x in v)),
 ])  # fmt: skip
 def value_history(
     url: Annotated[str, Field(description="The page that shows the value")],
