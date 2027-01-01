@@ -98,7 +98,9 @@ class Archives:
                         headers={"Range": f"bytes={start}-{end - 1}"})  # fmt: skip
         except httpx.HTTPStatusError as e:
             code = e.response.status_code
-            raise Blocked(f"Common Crawl refused (HTTP {code}). Try again tomorrow.") from None
+            raise Blocked(
+                f"Common Crawl refused (HTTP {code}). It limits how much one network may read. Try again in a few hours."
+            ) from None
         kept.parent.mkdir(parents=True, exist_ok=True)
         new = kept.with_suffix(f".{os.getpid()}")
         new.write_bytes(got.content)

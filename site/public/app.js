@@ -1,6 +1,6 @@
 const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const make = (tag, props = {}, ...kids) => { const el = Object.assign(document.createElement(tag), props); el.append(...kids); return el; };
-const { gallery, checks, transcript, frames } = window.DATA;
+const { gallery, checks, transcript, frames, pages, past } = window.DATA;
 
 // The tools, found the way src/resourceful/search.py and meaning.py find them: one judge counts shared words,
 // the other compares meanings. Meanings are 1.7 MB, so they wait until someone wants to search.
@@ -81,7 +81,7 @@ const find = query => {
   const exact = tools.find(t => t.name === query);
   return exact ? [exact] : match(query).map(([t]) => t);
 };
-const PICTURES = [[/video|youtube/, "reel"], [/image|icon/, "camera"], [/document/, "page"], [/brand|app_store/, "shop"], [/page|site|web/, "glass"]];
+const PICTURES = [[/learn_site/, "stencil"], [/value_history/, "hourglass"], [/video|youtube/, "reel"], [/image|icon/, "camera"], [/document/, "page"], [/brand|app_store/, "shop"], [/page|site|web/, "glass"]];
 const picture = t => isOurs(t) ? PICTURES.find(([p]) => p.test(t.name))?.[1] ?? "key" : objects[t.group];
 const found = $("#found"), count = $("#count"), more = $("#more"), ask = $("#ask");
 let group = "Built in", everything = false, loading = false, failed = false;
@@ -118,6 +118,74 @@ ask.q.onfocus = prepare;
 more.onclick = () => { everything = true; draw(); };
 $$(".hero > a").forEach(a => a.addEventListener("click", () => pick(a.dataset.group)));
 draw();
+
+// Teaching it a page: pick something on the first, and the same hole opens in the others.
+const LINES = [["number", "dim"], ["title", "big"], ["date", ""], ["author", ""], ["status", ""]];
+const picked = new Set(["title", "date"]);
+const sheets = $("#sheets"), got = $("#got");
+pages.forEach((page, i) => {
+  const first = i === 0;
+  const sheet = make("article", { className: first ? "sheet first" : "sheet" });
+  LINES.forEach(([key, look]) => {
+    const pick = first && key !== "number";
+    const line = make(pick ? "button" : "div", { className: look, textContent: page[key] });
+    if (pick) { line.type = "button"; line.onclick = () => { picked.has(key) ? picked.delete(key) : picked.add(key); cut(); }; }
+    line.dataset.key = key;
+    sheet.append(line);
+  });
+  if (!first) sheet.setAttribute("aria-label", `RFC ${page.number.replace(/\D/g, "")}, covered by the stencil`);
+  sheets.append(sheet);
+});
+function cut() {
+  $$(".sheet", sheets).forEach((sheet, i) => $$("[data-key]", sheet).forEach(line => {
+    const on = picked.has(line.dataset.key);
+    if (line.tagName === "BUTTON") line.setAttribute("aria-pressed", on);
+    else { line.classList.toggle("hole", on); line.setAttribute("aria-hidden", i > 0 && !on); }
+  }));
+  const keys = LINES.map(([key]) => key).filter(key => picked.has(key));
+  const row = (cell, page) => make("tr", {}, ...keys.map(key => make(cell, { textContent: page ? page[key] : key })));
+  got.replaceChildren(make("caption", { textContent: keys.length ? "What your agent gets" : "Pick something on the first page" }),
+    make("thead", {}, row("th")), make("tbody", {}, ...pages.map(page => row("td", page))));
+}
+cut();
+
+// Looking back: one value from old copies of one page.
+const chart = $("#chart"), W = innerWidth < 560 ? 560 : 1200, H = 420, START = 6;
+const points = past.history.map(({ date, value }) => ({ date, value, n: +value.replace(/,/g, ""), t: Date.parse(date) }));
+const svg = (tag, props, ...kids) => {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  Object.entries(props).forEach(([k, v]) => el.setAttribute(k, v)); el.append(...kids); return el;
+};
+const from = Date.parse("2013-01-01"), to = Date.parse("2027-01-01"), low = 4e6, high = 7.5e6;
+const left = W < 600 ? 56 : 40, x = t => left + (t - from) / (to - from) * (W - left - 20), y = n => H - 40 - (n - low) / (high - low) * (H - 70);
+const plot = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label":
+  `Articles in English Wikipedia, rising from ${points[0].value} in ${points[0].date.slice(0, 4)} to ${points.at(-1).value} in ${points.at(-1).date.slice(0, 4)}` });
+[4, 5, 6, 7].forEach(m => plot.append(svg("line", { class: "grid", x1: left, x2: W - 20, y1: y(m * 1e6), y2: y(m * 1e6) }),
+  svg("text", { x: 0, y: y(m * 1e6) + 6 }, `${m}m`)));
+[2014, 2017, 2020, 2023, 2026].forEach(year => plot.append(svg("text", { x: x(Date.parse(`${year}-01-01`)), y: H - 6, "text-anchor": "middle" }, year)));
+past.redesigns.forEach(date => plot.append(svg("line", { class: "cut", x1: x(Date.parse(date)) + 14, x2: x(Date.parse(date)) + 14, y1: 24, y2: H - 40 }),
+  svg("text", { x: x(Date.parse(date)) + 4, y: 20, "text-anchor": "end" }, "Redesigned here")));
+plot.append(svg("path", { class: "line", d: points.map((p, i) => `${i ? "L" : "M"}${x(p.t)} ${y(p.n)}`).join("") }));
+const dots = points.map(p => svg("circle", { class: "dot", cx: x(p.t), cy: y(p.n), r: 9 }));
+plot.append(...dots);
+const tip = make("div", { className: "tip" }), nice = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+function point(i) {
+  const p = points[i], middle = x(p.t) / W * 100;
+  dots.forEach((d, n) => d.classList.toggle("on", n === i));
+  tip.replaceChildren(make("b", { textContent: p.value }), nice.format(p.t));
+  tip.style.top = `${y(p.n) / H * plot.getBoundingClientRect().height}px`;
+  const half = tip.offsetWidth / 2 / (chart.offsetWidth || 1) * 100;
+  tip.style.left = `${Math.min(100 - half, Math.max(half, middle))}%`;
+}
+plot.onpointermove = plot.onpointerdown = e => {
+  const box = plot.getBoundingClientRect(), at = (e.clientX - box.left) / box.width * W;
+  point(points.reduce((best, p, i) => Math.abs(x(p.t) - at) < Math.abs(x(points[best].t) - at) ? i : best, 0));
+};
+chart.append(plot, tip, make("details", {}, make("summary", { textContent: "See the numbers" }),
+  make("table", {}, make("tbody", {}, ...points.map(p => make("tr", {}, make("th", { textContent: nice.format(p.t) }), make("td", { textContent: p.value })))))));
+point(START); addEventListener("resize", () => point(Math.max(0, dots.findIndex(d => d.classList.contains("on")))));
+document.fonts.ready.then(() => point(START));
+// End of looking back
 
 // Watching a video: pick a frame, see what was being said.
 const seconds = t => t.split(":").reduce((a, b) => a * 60 + +b, 0);
