@@ -7,12 +7,15 @@ from typing import Any, NamedTuple
 from .mend import _big
 from .page import Page, clean, label, norm
 from .program import read, same
-from .teach import learn_field
+from .teach import learn_field, programs
 
 SURE = 0.75
+MANY = 4  # rows that look alike before it counts as a list
 COMPANY = 0.15  # share of the old neighbouring words that a guess must still have around it
 CLEAR = 2  # and how many times better than any rival that has to be
 FAR = 0.8
+LONG = 5  # figures a number needs before being close to the last one proves anything
+NEAR = 0.1
 NEXT = 4  # older copies used to prove what was learned from a single one
 GUESSED = "likely: the page was redesigned here, and this is what looks most like the old value"
 CLOSER = 4  # extra copies looked at around each redesign
@@ -25,7 +28,7 @@ class Seen(NamedTuple):
 
 
 FIGURES = r"\d+(?:,\d{3})*(?:\.\d+)*"
-VERSION = r"\d+(?:\.\d+)+"  # Two dots or more, so never a bare number.
+VERSION = r"\d+(?:\.\d+)+"  # A version always has a dot, so never a bare number.
 
 
 def form(value: str) -> re.Pattern[str]:
@@ -60,6 +63,37 @@ def _around(page: Page, value: str) -> set[str]:
             for j in range(max(0, k - 3), min(len(page.chunks), k + 4)):
                 near |= {w for w in re.findall(r"[^\W\d_]{3,}", label(page.chunks[j]))}
     return near
+
+
+def shown(page: Page, value: str) -> str | None:
+    """The value as this page has it: the same, or the same counter a little later."""
+    value = clean(value)
+    if programs(page, value):
+        return value
+    if sum(c.isdigit() for c in value) < LONG or "." in value:
+        return None
+    like = {m.group() for c in page.chunks for m in form(value).finditer(norm(c))}
+    near = [text for text in like if _far(value, text) < NEAR]
+    return near[0] if len(near) == 1 else None
+
+
+def one_of_many(page: Page, value: str) -> bool:
+    """Is it only ever shown as a row in a list of similar things? Rows move, so it can't be followed."""
+    value, like = clean(value), form(value)
+    shown = [k for k, c in enumerate(page.chunks) if value in norm(c)]
+    return bool(shown) and all(_in_list(page, page.owner[k], like) for k in shown)
+
+
+def _in_list(page: Page, i: int, like: re.Pattern[str]) -> bool:
+    for _ in range(5):
+        up = page.parent[i]
+        if up < 0:
+            return False
+        twins = [k for k in page.children(up) if page.tag[k] == page.tag[i]]
+        if sum(bool(like.search(page.text(k)[:500])) for k in twins) > MANY:
+            return True
+        i = up
+    return False
 
 
 class Follower:
@@ -116,14 +150,18 @@ class Follower:
             company = len(known & _around(page, text)) / max(1, len(known))
             far = _far(self.value, text)
             if far <= FAR and kept * 2 >= len(older):
-                ranked.append((company, text, got["field"]))
+                ranked.append((company, text, got["field"], far))
         ranked.sort(key=lambda r: -r[0])
         # Two that fit equally well means we don't know, and a wrong history is worse than a gap.
         if not ranked or ranked[0][0] < COMPANY or ranked[0][0] < CLEAR * (ranked + [(0,)])[1][0]:
             return None
-        self.fields.append(ranked[0][2])
-        self.guessed.append(ranked[0][2])
-        return ranked[0][1]
+        _, text, field, far = ranked[0]
+        self.fields.append(field)
+        # 7,197,164 then 7,106,793, with nothing else like it: too close to be chance.
+        long = sum(c.isdigit() for c in text) >= LONG and "." not in text
+        if not (long and far < NEAR and all(r[3] > 3 * NEAR for r in ranked[1:])):
+            self.guessed.append(field)
+        return text
 
     def saw(self, page: Page, value: str) -> None:
         self.page, self.value = page, value
@@ -171,7 +209,7 @@ def follow(
                             break
                 said = said or walker.same_value(page, older)
             if said is None and (said := walker.same_form(page, older)):
-                how = GUESSED
+                how = GUESSED if walker.fields[-1] in walker.guessed else ""
         seen.append(Seen(when, said, how or ("" if said else "not on this copy")))
         if said:
             walker.saw(page, said)

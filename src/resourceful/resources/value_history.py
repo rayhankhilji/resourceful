@@ -10,6 +10,7 @@ from ..lib.net import web_url
 from ..registry import Check, ResourceError, resource
 
 if TYPE_CHECKING:
+    from ..learning.page import Page
     from ..lib.archive import Copy
 
 
@@ -19,7 +20,7 @@ def _day(stamp: str) -> str:
 
 @resource("timeline", "over", "years", "changed", "trend", "price", "track", "past", "graph", "chart",
           "used", "archive", "wayback", "since", "growth", "time", checks=[
-    Check("Python versions", {"url": "https://www.python.org/downloads/", "since": "2017", "value": "3.11.3", "until": "20230415", "copies": 5},
+    Check("Python versions", {"url": "https://www.python.org/downloads/", "since": "2017", "value": "3.10.4", "until": "20230415", "copies": 5},
           lambda r: len(r["history"]) >= 4 and all(h["value"].startswith("3.") for h in r["history"])),
 ])  # fmt: skip
 def value_history(
@@ -36,7 +37,7 @@ def value_history(
     Show it the value once. It reads old copies of the page from public archives and keeps track of
     the value through redesigns. Entries marked `likely` are not proven. Takes around a minute.
     """
-    from ..learning.follow import follow
+    from ..learning.follow import follow, one_of_many, shown
     from ..learning.page import Page
     from ..lib.archive import Archives
 
@@ -50,7 +51,7 @@ def value_history(
         def __init__(self, copy: "Copy"):
             self.when, self.link, self._copy = copy.when, copy.link, copy
 
-        def page(self) -> Page | None:
+        def page(self) -> "Page | None":
             try:
                 return Page(self._copy.read(), url)
             except (httpx.HTTPError, ResourceError, OSError, IndexError):
@@ -65,13 +66,22 @@ def value_history(
         return [Old(c) for c in extra if older < c.when < newer]
 
     old = [Old(c) for c in found]
-    now = _live(url, value)
-    seen, breaks = follow(now, value, old, between)
-    if not seen:
+    first = old[0].page()
+    said = first and shown(first, value)
+    if not said and not until:
+        first = _live(url)
+        said = first and shown(first, value)
+    if not first or not said:
         raise ResourceError(
-            f"{value!r} is not on {url} now, nor on its newest archived copy from "
-            f"{_day(found[0].when)} ({found[0].link}). Copy a value one of them shows."
+            f"{value!r} isn't on the newest copy from that time, {_day(found[0].when)} "
+            f"({found[0].link}). Give the value as it was then, or leave `until` out to start today."
         )
+    if one_of_many(first, said):
+        raise ResourceError(
+            f"{value!r} is one row in a long list on this page, and rows move. Give a value the "
+            "page shows on its own, such as the newest one at the top."
+        )
+    seen, breaks = follow(first, said, old, between)
     history = [
         {"date": _day(s.when), "value": s.value} | ({"note": s.how} if s.how else {})
         for s in sorted(seen, key=lambda s: s.when)
@@ -85,15 +95,11 @@ def value_history(
     }
 
 
-def _live(url: str, value: str) -> Any:
-    """The page as it is today, if the value is on it. An older value is fine too."""
+def _live(url: str) -> "Page | None":
     from ..learning.load import Loader
-    from ..learning.page import clean
-    from ..learning.teach import programs
 
     try:
         with Loader() as load:
-            page = load.page(url)
+            return load.page(url)
     except ResourceError:
         return None
-    return page if programs(page, clean(value)) else None

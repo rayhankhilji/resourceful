@@ -192,11 +192,21 @@ def match(query: str, limit: int = 5) -> list[search.Match]:
     return _index().find(query, limit)
 
 
+def _everything() -> dict[str, "Resource | catalogue.Tool | Recipe"]:
+    return learned() | all_resources() | catalogue.all_tools()
+
+
+def close(query: str) -> bool:
+    """Is the best match really about what was asked? Something is always the nearest."""
+    best = match(query, 1)
+    return query.strip() in _everything() or bool(best and best[0].sure)
+
+
 def find(query: str = "", limit: int = 5) -> list["Resource | catalogue.Tool | Recipe"]:
     """Best matches first, ours and borrowed. An empty query returns all of ours."""
     if not query.strip():
         return list(all_resources().values())
-    everything = learned() | all_resources() | catalogue.all_tools()
+    everything = _everything()
     if query.strip() in everything:
         return [everything[query.strip()]]
     return [everything[m.name] for m in match(query, limit)]
