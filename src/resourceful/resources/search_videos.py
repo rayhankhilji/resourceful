@@ -23,6 +23,8 @@ from .watch import Segments, _local, clock, video_transcript
 
 yt_dlp = Lazy("yt_dlp")
 
+# Said in other words, but about the same thing.
+SAME_IDEA = 0.55
 NEARBY = 40  # seconds within which two moments are the same one
 
 
@@ -131,11 +133,15 @@ def search_videos(
         if video in spoken
         for i, (second, text) in enumerate(moments(spoken[video]["lines"]))
     }
-    index = search.build((key, [(1, text)], 1) for key, (_, _, text) in places.items())
+    index = search.Index(
+        search.Entry(key, ((1, text),), text, ()) for key, (_, _, text) in places.items()
+    )
     scores: dict[str, float] = {}
     for query in queries:
-        for rank, key in enumerate(index.find(query, count * 4)):
-            scores[key] = scores.get(key, 0) + 1 / (rank + 5)
+        # Something is always the closest, so it has to be close to count.
+        found_here = [m for m in index.find(query, count * 4) if m.shared or m.alike > SAME_IDEA]
+        for rank, match in enumerate(found_here):
+            scores[match.name] = scores.get(match.name, 0) + 1 / (rank + 5)
     asked = {w for q in queries for w in search.words(q)}
     chosen: list[dict[str, Any]] = []
     for key in sorted(scores, key=lambda k: -scores[k]):

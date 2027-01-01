@@ -76,6 +76,8 @@ class Entry:
 class Match(NamedTuple):
     name: str
     score: float
+    shared: bool = True  # Has a word in common with what was asked.
+    alike: float = 0  # How close the meaning is, from 0 to 1.
 
     @property
     def sure(self) -> bool:
@@ -102,7 +104,10 @@ class Index:
                 self.seen_in[word] = self.seen_in.get(word, 0) + 1
             self.weights.append(weights)
         self.owners = np.array(owners, dtype=int)
-        self.asks = known if known is not None else np.array([model().vector(a) for a in asks])
+        ready = known if known is not None else np.zeros((0, model().table.shape[1]))
+        # Anything beyond what was worked out in advance was learned here, so do it now.
+        rest = [model().vector(a) for a in asks[len(ready) :]]
+        self.asks = np.vstack([ready, *rest])
         self.abouts = np.array([model().vector(a) for a in abouts])
 
     def _by_words(self, query: str) -> "np.ndarray":
@@ -119,16 +124,22 @@ class Index:
             scores[at] = sum(hits) * len(hits) / len(asked) if hits else 0
         return scores / (scores.max() + 8)
 
-    def _by_meaning(self, query: str) -> "np.ndarray":
+    def _by_meaning(self, query: str) -> tuple["np.ndarray", "np.ndarray"]:
         meant = model().vector(query)
         closest = np.zeros(len(self.names))
         np.maximum.at(closest, self.owners, self.asks @ meant)
-        return closest + 0.5 * (self.abouts @ meant)
+        return closest, self.abouts @ meant
 
     def find(self, query: str, limit: int) -> list[Match]:
         """Best first. Ties go to our own tools."""
-        scores = self._by_meaning(query) + 0.8 * self._by_words(query) + 0.05 * np.array(self.ours)
+        asks, about = self._by_meaning(query)
+        shared = self._by_words(query)
+        scores = asks + 0.5 * about + 0.8 * shared + 0.05 * np.array(self.ours)
         best = np.argsort(-scores, kind="stable")[:limit]
         # Far behind the best is noise, and every extra result costs the agent context.
         floor = scores[best[0]] * 0.6
-        return [Match(self.names[i], float(scores[i])) for i in best if scores[i] >= floor]
+        return [
+            Match(self.names[i], float(scores[i]), bool(shared[i]), float(about[i]))
+            for i in best
+            if scores[i] >= floor
+        ]

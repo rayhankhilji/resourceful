@@ -8,7 +8,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urldefrag, urljoin, urlsplit
-from urllib.robotparser import RobotFileParser
 
 import httpx
 from bs4 import BeautifulSoup
@@ -19,12 +18,12 @@ from ..lib.browser import NoBrowser, new_page, visit
 from ..lib.lazy import Lazy
 from ..lib.net import client, discard_if_empty, fetch, new_folder, slug, web_url
 from ..lib.pages import INLINE_LIMIT, THIN, Text, read, read_rendered, read_static
+from ..lib.robots import CRAWLER, robots
 from ..registry import Blocked, Check, ResourceError, resource
 
 playwright = Lazy("playwright.sync_api")
 
 # Sites deserve to know when a program is walking through them.
-CRAWLER = "Mozilla/5.0 (compatible; site-reader/0.2)"
 NOT_PAGES = re.compile(
     r"\.(jpe?g|png|gif|webp|avif|svg|ico|css|js|json|xml|pdf|zip|gz|mp[34]|webm|woff2?|dmg|exe)$",
     re.IGNORECASE,
@@ -66,15 +65,6 @@ def read_page(
     return _deliver(text, folder) | ({"warning": warning} if warning else {})
 
 
-def _robots(http: httpx.Client, root: str) -> tuple[RobotFileParser, list[str]]:
-    robots = RobotFileParser()
-    try:
-        robots.parse(fetch(http, urljoin(root, "/robots.txt"), 1_000_000).text.splitlines())
-    except (httpx.HTTPError, ResourceError):
-        robots.parse([])
-    return robots, robots.site_maps() or [urljoin(root, "/sitemap.xml")]
-
-
 def _sitemap(http: httpx.Client, sitemaps: list[str], limit: int) -> list[str]:
     found, queue = [], sitemaps[:5]
     for _ in range(8):
@@ -104,11 +94,11 @@ def crawl(
         first = read_static(http, urldefrag(web_url(url))[0])
         start = urldefrag(first.url)[0]
         host, path = urlsplit(start).netloc, urlsplit(start).path.rsplit("/", 1)[0] + "/"
-        robots, sitemaps = _robots(http, start)
-        if not robots.can_fetch(CRAWLER, start):
+        rules, sitemaps = robots(http, start)
+        if not rules.can_fetch(CRAWLER, start):
             raise Blocked(f"{host} asks programs not to read this page (robots.txt).")
         seen, queue = {start.rstrip("/")}, [start]
-        delay = min(float(robots.crawl_delay(CRAWLER) or 0), 10)
+        delay = min(float(rules.crawl_delay(CRAWLER) or 0), 10)
 
         def add(links: list[str]) -> None:
             for link in links:
@@ -123,7 +113,7 @@ def crawl(
                     and link.rstrip("/") not in seen
                 ):
                     seen.add(link.rstrip("/"))
-                    if robots.can_fetch(CRAWLER, link):
+                    if rules.can_fetch(CRAWLER, link):
                         queue.append(link)
                     else:
                         counts["disallowed_by_robots"] += 1
