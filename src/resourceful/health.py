@@ -1,12 +1,14 @@
 """Prove that every resource works, by using it for real and checking what comes back."""
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
 
 from .registry import BLOCKED_EXIT, Check, all_resources
 
@@ -47,6 +49,8 @@ def run_check(resource: str, check: Check) -> Outcome:
                 encoding="utf-8",
                 timeout=TIMEOUT,
                 stdin=subprocess.DEVNULL,
+                # Nothing remembered from before, which could hide that a site stopped working.
+                env=os.environ | {"RESOURCEFUL_HOME": str(Path(folder) / "home")},
                 check=False,
             )
         except subprocess.TimeoutExpired:

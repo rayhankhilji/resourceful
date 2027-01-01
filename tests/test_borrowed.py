@@ -27,13 +27,13 @@ def tool(tmp_path, monkeypatch):
     monkeypatch.setenv("RESOURCEFUL_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("RESOURCEFUL_DIR", str(tmp_path / "out"))
     monkeypatch.setattr(catalogue, "all_tools", lambda: {TOOL.name: TOOL})
-    registry._index.cache_clear()
+    registry._indexed.cache_clear()
     TOOL.folder.mkdir(parents=True)
     command = [sys.executable, str(Path(__file__).with_name("fake_tool.py"))]
     (TOOL.folder / "ready.json").write_text(json.dumps(command))
     yield TOOL
     runner.close_all()
-    registry._index.cache_clear()
+    registry._indexed.cache_clear()
 
 
 def test_nothing_starts_until_the_user_agrees(tool, monkeypatch):

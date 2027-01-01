@@ -10,12 +10,15 @@ import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, ValidationError, create_model
 
 from . import meaning, search
 from .borrowed import catalogue
+
+if TYPE_CHECKING:
+    from .learning.recipe import Recipe
 
 
 class ResourceError(Exception):
@@ -155,23 +158,45 @@ def entries() -> list[search.Entry]:
     return ours + borrowed
 
 
-@functools.cache
+def learned() -> dict[str, "Recipe"]:
+    """Tools made here with learn_site, and the ones that came with Resourceful."""
+    from .learning.recipe import all_recipes
+
+    return all_recipes()
+
+
+def _learned_entries(recipes: dict[str, "Recipe"]) -> list[search.Entry]:
+    entries = []
+    for recipe in recipes.values():
+        what = " ".join(recipe.fields).replace("_", " ")
+        where = recipe.site.rpartition(".")[0].replace(".", " ")
+        asks = (f"{what} from {recipe.site}", f"get the {what} on {where}")
+        texts = ((4, f"{recipe.name.replace('-', ' ')} {where}"), (3, what))
+        entries.append(search.Entry(recipe.name, texts, f"{recipe.about} {where}", asks, ours=True))
+    return entries
+
+
 def _index() -> search.Index:
+    return _indexed(tuple(learned().items()))
+
+
+@functools.lru_cache(maxsize=2)
+def _indexed(recipes: tuple[tuple[str, "Recipe"], ...]) -> search.Index:
     listed, known = entries(), meaning.model().known
     # The vectors only fit the list they were made for. For any other, work them out again.
     fits = len(known) == sum(len(e.asks) for e in listed)
-    return search.Index(listed, known if fits else None)
+    return search.Index(listed + _learned_entries(dict(recipes)), known if fits else None)
 
 
 def match(query: str, limit: int = 5) -> list[search.Match]:
     return _index().find(query, limit)
 
 
-def find(query: str = "", limit: int = 5) -> list[Resource | catalogue.Tool]:
+def find(query: str = "", limit: int = 5) -> list["Resource | catalogue.Tool | Recipe"]:
     """Best matches first, ours and borrowed. An empty query returns all of ours."""
     if not query.strip():
         return list(all_resources().values())
-    everything = all_resources() | catalogue.all_tools()
+    everything = learned() | all_resources() | catalogue.all_tools()
     if query.strip() in everything:
         return [everything[query.strip()]]
     return [everything[m.name] for m in match(query, limit)]
@@ -200,9 +225,33 @@ def _use_borrowed(tool: catalogue.Tool, function: str | None, params: dict) -> d
     }
 
 
+def _use_learned(recipe: "Recipe", params: dict[str, Any]) -> dict[str, Any]:
+    from .learning import keep
+    from .resources.learn_site import save_rows
+
+    urls, save = params.get("urls", params.get("url")), params.get("save", False)
+    urls = [urls] if isinstance(urls, str) else urls
+    if (
+        not urls
+        or not all(isinstance(u, str) for u in urls)
+        or set(params) - {"url", "urls", "save"}
+    ):
+        raise ResourceError(f'{recipe.name} takes {{"urls": ["{recipe.like}", ...]}} and save.')
+    if len(urls) > 100:
+        raise ResourceError("That's more than 100 pages. Do them in groups.")
+    results, notes = keep.run(recipe, urls)
+    if save and save != "false":
+        result = save_rows(recipe.name, results)
+    else:
+        result = {"results": results}
+    return result | ({"repairs": notes} if notes else {})
+
+
 def use(name: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
     found = all_resources().get(name)
     if not found:
+        if recipe := learned().get(name):
+            return _use_learned(recipe, params or {})
         if match := borrowed(name):
             return _use_borrowed(*match, params or {})
         raise ResourceError(f"No resource called {name!r}. Call find to see what there is.")
