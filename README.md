@@ -1,10 +1,10 @@
 <a href="https://resourceful.ink"><img src="brand/banner.png" alt="Resourceful: the 10% your agent can't do"></a>
 
 Your AI agent writes code all day, then gets stuck on a video, a PDF or your database. Resourceful is
-one free, open source toolbox for all of it: **19 tools built in, and 313 more it can borrow**. It works
+one free, open source toolbox for all of it: **21 tools built in, and 313 more it can borrow**. It works
 wherever your agent runs, on your laptop or in the cloud, and needs no account.
 
-[Website](https://resourceful.ink) · [Install](#install) · [Built in](#built-in) · [Borrowed](#borrowed) · [Add a tool](#add-a-tool)
+[Website](https://resourceful.ink) · [Install](#install) · [Teach it a website](#teach-it-a-website) · [Look back in time](#look-back-in-time) · [Built in](#built-in) · [Borrowed](#borrowed) · [Add a tool](#add-a-tool)
 
 ## Install
 
@@ -21,7 +21,8 @@ uvx --from git+https://github.com/rayhankhilji/resourceful resourceful setup
 /plugin install resourceful --marketplace rayhankhilji/resourceful
 ```
 
-**Any other agent that supports MCP:** add this to its settings.
+**Any other agent that supports MCP:** add this to its MCP settings file. That's `.cursor/mcp.json` in Cursor,
+and `claude_desktop_config.json` for the Claude desktop app.
 
 ```json
 {
@@ -42,7 +43,7 @@ uvx --from git+https://github.com/rayhankhilji/resourceful resourceful use colle
 
 Video sites change often. If downloads start failing, add `--refresh` after `uvx` once.
 
-## Two tools in, 332 out
+## Two tools in, 334 out
 
 <img src="brand/layer.png" alt="Your agent asks in plain words. Find picks the tool, use runs it.">
 
@@ -51,13 +52,76 @@ your work. With Resourceful, the agent only ever sees `find` and `use`.
 
 | | |
 |---|---|
-| Context used before any work | about 260 tokens |
+| Context used before any work | about 280 tokens |
 | Context used by one `find` | about 130 tokens |
-| Time for the first `find` | 0.09 seconds |
-| Time for each one after | under 0.001 seconds |
+| Time for the first `find` | about 0.16 seconds |
+| Time for each one after | under 0.003 seconds |
 
 Measured on a cloud machine, counting 4 characters as a token. Run `uv run python scripts/measure.py`
 to repeat it.
+
+## Teach it a website
+
+<img src="brand/teach.png" alt="One page is marked by hand. The same values are found on three other pages, and come back as a table.">
+
+Your agent shows `learn_site` one page and what it wants from it. It gets back a new tool that reads the
+same things from every page like it, with no AI involved.
+
+```json
+{"url": "https://www.rfc-editor.org/info/rfc2324/",
+ "want": {"title": "Hyper Text Coffee Pot Control Protocol (HTCPCP/1.0)", "date": "1 April 1998"}}
+```
+
+- **It tests itself first.** It tries the new tool on other pages of the site and shows your agent what
+  it read.
+- **It says when it isn't sure.** It reads the label next to a value, not just its position. If the
+  label is missing or two ways of reading disagree, the value is marked unsure or left empty.
+- **It mends itself.** It remembers a few right answers. When the site is redesigned, it looks for them
+  on the new pages and works out where everything went.
+- **It's just a small file.** A learned tool holds no code, only instructions for where to look, kept in
+  `~/.resourceful/learned`.
+
+It can also read lists, tables, pages drawn by JavaScript, and the data some pages load behind the scenes.
+
+How well does that work? We tested it on websites that played no part in building it, showing it one page,
+or two rows of a list:
+
+| | Right | Right, but marked unsure | Wrong, marked unsure | Wrong without a warning | Missed |
+| --- | --- | --- | --- | --- | --- |
+| 33 sites in about 15 languages, 3,512 values | 61% | 31% | 5% | 1.2% | 2% |
+| 1,185 shops, names and prices | 87% | 6% | 4% | 2.9% | 1% |
+| 49 sites with lists, about 152,500 values | 79% | 11% | 0.2% | 0.1% | 9% |
+
+The list test also brought back 297 rows that weren't real entries, next to 29,785 that were. The shops come from a
+public collection of saved pages. The test turned up a few faults we've fixed since, so the current version does
+better on those same pages, but that's no longer a fair test.
+
+It isn't good at everything. A page with nothing similar to test on leaves every answer marked unsure. If a
+product's address quietly starts showing a different product, it can't tell. Lists sometimes include an
+advert or a subtotal. For prices that matter, look at a few yourself.
+
+Learned tools can be passed on as files. One made on another computer is treated as a stranger's: your agent
+is told so each time, and it shouldn't be trusted until you've taught it again yourself.
+
+The ideas aren't all ours. [AutoScraper](https://github.com/alirezamika/autoscraper) and
+[mlscraper](https://github.com/lorey/mlscraper) learned from examples first.
+[selfmend](https://github.com/seeravstm-dot/selfmend) repairs itself from remembered values, and
+[apiscout](https://github.com/seeravstm-dot/apiscout) finds the data behind a page. Repairing a reader from old
+answers goes back to [research from 2003](https://arxiv.org/abs/1106.4872). What we haven't found elsewhere is
+all of it in one tool an agent can use.
+
+## Look back in time
+
+<img src="brand/history.png" alt="A chart of how many articles English Wikipedia had, from 4.3 million in 2013 to 7.3 million in 2026, with a redesign in between.">
+
+Show `value_history` a number, price or name on a page today. It finds old copies of that page in public
+archives and follows the same value back, learning each older design as it goes. This chart is one real
+answer, from 14 old copies of Wikipedia's front page.
+
+When the site was redesigned and there's no clear match, it says so instead of guessing. It works only
+for pages that [Common Crawl](https://commoncrawl.org) or the [Wayback Machine](https://web.archive.org)
+kept. [Wayback-Element-Tracker](https://github.com/Matteo-MDG/Wayback-Element-Tracker) already reads one spot on a page across
+old copies. We haven't found another tool that works from the value alone and carries on through redesigns.
 
 ## Built in
 
@@ -95,6 +159,13 @@ at once and pick by number or time.
 | `read_document` | PDF, Word, PowerPoint, Excel and EPUB files as Markdown |
 | `screenshot_page` | See any page, on desktop or phone, light or dark |
 | `old_page` | A page as it was in the past, or one that was deleted |
+
+### <img src="brand/objects/stencil.svg" width="44" align="center" alt=""> Learning
+
+| Tool | What it does |
+|---|---|
+| `learn_site` | Make a fast tool for any website from one example, for records, lists and tables |
+| `value_history` | Follow one number, price or name on a page back through the years |
 
 ### <img src="brand/objects/shop.svg" width="44" align="center" alt=""> Brands and apps
 
@@ -154,7 +225,8 @@ uvx --from git+https://github.com/rayhankhilji/resourceful resourceful check
 
 **On Claude Code on the web, set Network access to Full** in your cloud environment. The default only
 allows a short list of sites, so most resources can't reach anything. If you forget, Resourceful
-says so instead of failing mysteriously. To have it ready in every session, add this setup script:
+says so instead of failing mysteriously. Save the JSON from [Install](#install) as `.mcp.json` in your
+repository, and add this setup script so it's ready in every session:
 
 ```bash
 uvx --from git+https://github.com/rayhankhilji/resourceful resourceful setup
@@ -186,7 +258,7 @@ All optional environment variables.
 | Variable | Purpose |
 |---|---|
 | `RESOURCEFUL_DIR` | Where saved files go. Default: `~/Downloads/resourceful` |
-| `RESOURCEFUL_HOME` | Where borrowed tools and video transcripts are kept. Default: `~/.resourceful` |
+| `RESOURCEFUL_HOME` | Where learned tools, borrowed tools, video transcripts and pieces of archived pages are kept. Default: `~/.resourceful` |
 | `RESOURCEFUL_BROWSER` | Path to a Chromium-based browser, if you don't want the one found or downloaded for you |
 | `RESOURCEFUL_COOKIES` | Path to a `cookies.txt` from a signed-in browser, for sites that want a login. It holds your login, so treat it like a password |
 | `RESOURCEFUL_INDEX` | Address of your own copy of the image index |
@@ -237,7 +309,8 @@ uv run resourceful check my_resource   # against the real website
 |---|---|
 | `src/resourceful/resources/` | The built-in tools, one file each |
 | `src/resourceful/borrowed/` | The list of borrowed tools, and the code that installs and runs them |
-| `src/resourceful/lib/` | Shared parts: browser, network, images, speech |
+| `src/resourceful/learning/` | How it learns a website, tests itself, mends itself and looks back |
+| `src/resourceful/lib/` | Shared parts: browser, network, archives, images, speech |
 | `src/resourceful/search.py`, `server.py` | `find` and `use` |
 | `scripts/` | Rebuild the image index, the borrowed list and the website's data |
 | `brand/` | [Artwork, colours and type](brand/README.md) |
@@ -245,11 +318,12 @@ uv run resourceful check my_resource   # against the real website
 
 ## Use it responsibly
 
-`read_site` obeys robots.txt. Web pages, captions and reviews are written by strangers, and some try to
+`read_site`, `learn_site` and learned tools obey robots.txt. Web pages, captions and reviews are written by strangers, and some try to
 give agents orders; Resourceful tells your agent to treat them as information only.
 
 Images from web search usually belong to someone. The manifest records where each came from; use
 `source="open_license"` when you need reuse rights. Only download videos you have the right to, and
 follow each site's terms.
 
-MIT licensed.
+MIT licensed, except for the [Public Suffix List](https://publicsuffix.org) in `src/resourceful/lib/suffixes.txt.gz`,
+which is under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/).

@@ -12,6 +12,7 @@ collection, one object for each kind of tool.
 | `crow-standing.svg` | The crow with its key, for layouts. Keep it off red, or the key disappears |
 | `crow-empty.svg` | The crow with nothing, for when something is missing |
 | `objects/` | The collection. Flat shapes, brand colours only, always on their own square |
+| `teach.png`, `history.png` | The website's demos, as pictures for the README |
 | `art/` | The banner, social card and other pictures. Run `art/render.sh` to redraw them |
 | Name | Always lowercase in Caprasimo: resourceful. Capitalised in running text |
 | Type | [Caprasimo](https://fonts.google.com/specimen/Caprasimo) for headings, [Familjen Grotesk](https://fonts.google.com/specimen/Familjen+Grotesk) for everything else. Both use the SIL Open Font License |
