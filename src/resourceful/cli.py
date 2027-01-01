@@ -24,7 +24,7 @@ def _find(args) -> int:
     for match in registry.find(" ".join(args.query)):
         if not isinstance(match, catalogue.Tool):
             card = match.describe()
-            print(f"{match.name}\n  {card['does']}")
+            print(f"{card['name']}\n  {card['does']}")
             print("\n".join(f"    {p}" for p in card["params"].splitlines()))
         else:
             status = "added" if catalogue.is_allowed(match) else f"resourceful add {match.name}"

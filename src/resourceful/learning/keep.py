@@ -5,18 +5,22 @@ seen, such as how a healthy page is built and when a test failed, is in a note o
 """
 
 import json
+import math
 import re
 import zlib
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import suppress
-from dataclasses import dataclass, field, replace
-from pathlib import Path
+from dataclasses import asdict, dataclass, field, replace
+from functools import cache
 from typing import Any
+from urllib.parse import parse_qsl, unquote, urlsplit
 
-from ..lib.net import web_url
+from pydantic import TypeAdapter
+
+from ..lib.net import web_url, write
 from ..registry import Blocked, ResourceError
-from .load import Loader, secret_in, site
+from .load import MOST_KEPT, Loader, heft, secret_in, site
 from .mend import (
     GONE,
     GUESS,
@@ -30,25 +34,33 @@ from .mend import (
     steady,
     turned_former,
 )
-from .page import Page, clean
-from .program import SURE, classes, titled, use, valid, valid_rows
-from .recipe import Recipe, days_since, folder, now, save
+from .page import Page, clean, numbers
+from .program import SIGNS, SURE, classes, titled, use, valid, valid_rows
+from .recipe import LARGEST, Recipe, _facts_wrong, _same_kind, days_since, now, private, save
 from .rows import on_page
 from .teach import generated
 
-STALE = 7  # Days before a tool is tested on old answers again, even if nothing looks wrong.
-STALE_LIST = 1  # The same for a list, whose rows soon make way for others.
+STALE = 1  # Days before a tool is tested on old answers again, even if nothing looks wrong.
 AGAIN = 1 / 24  # Days before a test that failed is tried again.
 MOST_FACTS = 8
 MOST_ROWS = 12
 QUICK = 2  # Answers tested when nothing looks wrong.
+ENOUGH = 3  # Pages held at once, however big they are.
 
 NOTICE = "the site shows the same page at every address, so this is an error or a notice, not data"
 STRANGE = "not built like the pages it was taught on, so what it read there may mean something else"
 EMPTY = "no rows found. The page may be empty, or not a list of this kind"
 UNTRIED = "it came without an answer for this to test it on"
 NEVER = "it doesn't give the answers its maker says it should"
-UNPROVEN = "it has never passed its own test on this machine, so don't rely on it"
+THEIRS = (
+    "this tool was made by someone else, and its answers were only tested on examples its maker "
+    "chose. Call learn_site on one of these pages to have one of your own."
+)
+UNPROVEN = "made by someone else, and it has never passed its own test here, so don't rely on it"
+REFUSED = "unsure: it couldn't be tested on old answers, as the site doesn't give those pages now."
+MOVED = (
+    "unsure: some addresses led to another page (see came_from), which may be about another thing."
+)
 PAGES_GONE = "the pages it was tested on are gone, so it can't be tested or mended"
 TEACH = (
     "If this is no passing fault of the site, call learn_site again with a page that has the value."
@@ -92,7 +104,77 @@ def read_page(recipe: Recipe, page: Page) -> tuple[Any, list[str]]:
         fitting = {name: pick(name, page, ways) for name, ways in _ways(recipe).items()}
         values, sure = use(page, {"fields": fitting})
         sure |= {k: 0 for k, way in fitting.items() if turned_former(k, page, way)}
+    records = values if recipe.rows else [values]
+    for name, before in _answers(recipe).items():
+        for record in records:
+            record[name] = _as_printed(record[name], before)
+        odd = [record for record in records if _odd(record[name], before)]
+        if 2 * len(odd) > len(records):
+            sure[name] = 0
+        elif sure.get(name, 0) >= SURE:
+            for record in odd:
+                record["unsure"] = [*record.get("unsure", ()), name]
     return values, [name for name in recipe.fields if sure.get(name, 0) < SURE]
+
+
+def _answers(recipe: Recipe) -> dict[str, list[str]]:
+    """What each field is known to have said."""
+    records = [r for f in recipe.facts for r in (f["values"] if recipe.rows else [f["values"]])]
+    return {k: [v for r in records if isinstance(v := r.get(k), str) and v] for k in recipe.fields}
+
+
+def _amounts(text: str) -> int:
+    return min(len(numbers(text)), sum(sign != "%" for sign in SIGNS.findall(text)))
+
+
+def _odd(value: Any, before: list[str]) -> bool:
+    """Cut short, or two prices in one, which its remembered answers never were."""
+    if not isinstance(value, str) or not before:
+        return False
+    short = ("…", "...")
+    return (value.endswith(short) and not any(b.endswith(short) for b in before)) or (
+        _amounts(value) > 1 and all(_amounts(b) == 1 for b in before)
+    )
+
+
+PRICE = re.compile(r"(\D{0,5})(\d{1,3}(?:([., ])\d{3})+|\d+)(?:([.,])\d\d)?(\D{0,5})")
+
+
+def _as_printed(value: Any, before: list[str]) -> Any:
+    """Data has 55.4 where the page used to say £55.40. The same words, if they were always alike."""
+    known = [PRICE.fullmatch(b) for b in before if _amounts(b)]
+    bare = isinstance(value, str) and re.fullmatch(r"\d+(\.\d{1,2})?", value)
+    if not bare or not known or not all(known) or len({m.group(1, 4, 5) for m in known}) > 1:
+        return value
+    head, point, tail = known[0].group(1, 4, 5)
+    between = next((m[3] for m in known if m[3]), None)
+    whole, cents = f"{float(value):.2f}".split(".")
+    if len(whole) > 3 and between is None or not point and cents != "00":
+        return value
+    whole = f"{int(whole):,}".replace(",", between or "")
+    return f"{head}{whole}{f'{point}{cents}' if point else ''}{tail}"
+
+
+TAIL = re.compile(r"\.(html?|php|aspx?|jsp)$")
+CAMPAIGN = re.compile(r"utm_|gclid$|fbclid$|ref$")
+
+
+def _moved(asked: str, got: str) -> bool:
+    """Did an address lead to a page about something else? /p/77 to /p/77-blue-teapot didn't."""
+    hosts, keys = [], []
+    for url in (asked.casefold(), got.casefold()):
+        parts = urlsplit(url)
+        steps = [TAIL.sub("", unquote(s)) for s in parts.path.split("/") if s]
+        about = [v for k, v in parse_qsl(parts.query) if not CAMPAIGN.match(k)]
+        hosts.append(parts.netloc.removeprefix("www."))
+        keys.append((steps, about))
+    (steps, about), (now_steps, now_about) = keys
+    # /p/3?from=77 is about 3, so what was only in a path has to be in the path now.
+    there = {*now_steps, *(now_about if about else ())}
+    words = set(re.findall(r"[^\W_]+", " ".join(there)))
+    wanted = {*steps[-1:], *about} - there - {"index"}
+    # A number is what a page is known by, however much is written after it. iphone-15-pro is another.
+    return hosts[0] != hosts[1] or any(not (w in words and re.search(r"\d", w)) for w in wanted)
 
 
 # --- what this machine has seen of a site
@@ -112,8 +194,14 @@ def _build(page: Page) -> set[str]:
 
 
 @dataclass
+class Build:
+    names: str
+    pages: list[int]
+
+
+@dataclass
 class Notes:
-    """Kept beside the recipes, never in them, so nobody else's word is taken for any of it."""
+    """Kept apart from the recipes, which may be shared and may come from anyone."""
 
     recipe: str  # Which one this is about, as a name can be used again.
     tried: str = ""  # When it was last tested, whatever came of it.
@@ -122,41 +210,50 @@ class Notes:
     broken: dict[str, str] = field(default_factory=dict)  # {field: why it couldn't be mended}
     shaky: dict[str, str] = field(default_factory=dict)  # {field: why it's unsure on some pages}
     gone: bool = False  # No remembered page is left to test it on.
-    builds: list[dict[str, Any]] = field(default_factory=list)  # [{"names", "pages"}]
+    moves: bool = False  # Its addresses always lead to others.
+    facts: list[dict[str, Any]] = field(default_factory=list)  # Newer than those in the recipe.
+    builds: list[Build] = field(default_factory=list)
 
     LEAST = 8  # names a page needs before its build says anything
     ENOUGH = 3  # pages after which what they share is what every page has
     SHARED, AT_FIRST = 0.8, 0.55  # share of those names a page like them has
+    MOST = 500  # names remembered of one build
 
     @classmethod
     def of(cls, recipe: Recipe) -> "Notes":
-        about = f"{recipe.made} {recipe.like}"
-        with suppress(OSError, ValueError, RecursionError, TypeError, AttributeError):
-            notes = cls(**json.loads(_notes_file(recipe.name).read_text("utf-8")))
-            if notes.recipe == about:
-                return notes
-        return cls(about)
+        about, file = f"{recipe.made} {recipe.like}", private(f"{recipe.name}.json")
+        with suppress(OSError, ValueError):
+            if file.stat().st_size <= LARGEST:
+                notes = _notes().validate_json(file.read_bytes(), strict=True)
+                fine = not _facts_wrong(notes.facts, {"like": recipe.like, "rows": recipe.rows})
+                fine &= all(_same_kind(recipe, f) for f in notes.facts)
+                if notes.recipe == about and fine:
+                    return notes
+        first = recipe.facts[0]["url"] if recipe.facts else recipe.like
+        return cls(about, moves=_moved(recipe.like, first))
 
     def save(self, name: str) -> None:
-        file = _notes_file(name)
-        file.parent.mkdir(parents=True, exist_ok=True)
-        new = file.with_suffix(".new")
-        new.write_text(json.dumps(self.__dict__, ensure_ascii=False, indent=1), "utf-8")
-        new.replace(file)
+        """Losing a note costs a test later on. It is never a reason to lose an answer."""
+        for facts in (self.facts, []):
+            text = json.dumps(asdict(self) | {"facts": facts}, ensure_ascii=False).encode()
+            if len(text) <= LARGEST:
+                with suppress(OSError):
+                    write(private(f"{name}.json"), text)
+                return
 
-    def _closest(self, names: set[str]) -> tuple[float, dict[str, Any] | None]:
+    def _closest(self, names: set[str]) -> tuple[float, Build | None]:
         """How much of the closest known build is there, next to how much should be (1 or more)."""
-        best: tuple[float, dict[str, Any] | None] = (0.0, None)
+        best: tuple[float, Build | None] = (0.0, None)
         for build in self.builds:
-            known = set(build["names"].split())
-            need = self.SHARED if len(build["pages"]) >= self.ENOUGH else self.AT_FIRST
+            known = set(build.names.split())
+            need = self.SHARED if len(build.pages) >= self.ENOUGH else self.AT_FIRST
             if (near := len(known & names) / max(1, len(known)) / need) > best[0]:
                 best = (near, build)
         return best
 
     def knows(self, page: Page) -> bool | None:
         """Is it built like the healthy pages seen before? None if there is no telling."""
-        usable = [b for b in self.builds if len(b["names"].split()) >= self.LEAST]
+        usable = [b for b in self.builds if len(b.names.split()) >= self.LEAST]
         return self._closest(_build(page))[0] >= 1 if usable else None
 
     def see(self, page: Page) -> None:
@@ -164,15 +261,16 @@ class Notes:
         names, address = _build(page), zlib.crc32(page.url.encode())
         near, build = self._closest(names)
         if near < 1 or build is None:
-            new = {"names": " ".join(sorted(names)), "pages": [address]}
+            new = Build(" ".join(sorted(names)[: self.MOST]), [address])
             self.builds = [*self.builds, new][-3:]
-        elif address not in build["pages"] and len(build["pages"]) < 2 * self.ENOUGH:
-            build["names"] = " ".join(sorted(set(build["names"].split()) & names))
-            build["pages"].append(address)
+        elif address not in build.pages and len(build.pages) < 2 * self.ENOUGH:
+            build.names = " ".join(sorted(set(build.names.split()) & names))
+            build.pages.append(address)
 
 
-def _notes_file(name: str) -> Path:
-    return folder() / ".notes" / f"{name}.json"
+@cache
+def _notes() -> TypeAdapter[Notes]:
+    return TypeAdapter(Notes)
 
 
 # --- testing and mending
@@ -199,6 +297,13 @@ def _facts(load: Loader, recipe: Recipe, most: int) -> Iterator[Fact]:
         except ResourceError:
             continue  # That page is gone. Others may not be.
         yield Fact(about, page)
+
+
+def _staying(notes: Notes, facts: list[Fact]) -> list[Fact]:
+    """Without the pages that now lead to another, unless most do: then the site has moved."""
+    stay = [f for f in facts if not _moved(f.about["url"], f.page.url)]
+    notes.moves |= 2 * len(stay) < len(facts)
+    return facts if notes.moves else stay
 
 
 def _usual(recipe: Recipe) -> list[str]:
@@ -228,7 +333,12 @@ def _looks_broken(recipe: Recipe, notes: Notes, pages: dict[str, Page], read: di
         every = [set(unsure) for _, unsure in read.values()]
         return not any(rows for rows, _ in read.values()) or bool(set.intersection(*every))
     looks = Counter(map(_look, pages.values()))
-    if max(looks.values()) > 1 or any(_strange(recipe, notes, pages[u], read[u][0]) for u in pages):
+    moved = 0 if notes.moves else sum(_moved(u, page.url) for u, page in pages.items())
+    if (
+        max(looks.values()) > 1
+        or 2 * moved > len(pages)
+        or any(_strange(recipe, notes, pages[u], read[u][0]) for u in pages)
+    ):
         return True
     for name, how in recipe.fields.items():
         asked = how.get("most", 1) < SURE  # An open question, and no sign of a change.
@@ -256,7 +366,7 @@ def _check_record(
     load: Loader, recipe: Recipe, notes: Notes, asked: dict[str, Page], broken: bool
 ) -> Recipe:
     ways, stranger = _ways(recipe), not recipe.proven
-    facts = list(_facts(load, recipe, QUICK))
+    facts = _staying(notes, list(_facts(load, recipe, QUICK)))
     marks = _all_marks(ways, facts)
     if (
         broken
@@ -264,7 +374,7 @@ def _check_record(
         or len(facts) < QUICK
         or any(not m.right or m.weak for ms in marks.values() for m in ms)
     ):
-        facts = list(_facts(load, recipe, MOST_FACTS))
+        facts = _staying(notes, list(_facts(load, recipe, MOST_FACTS)))
     notes.notices = _notices(facts, asked)
     facts = [f for f in facts if _look(f.page) not in notes.notices]
     if not facts:
@@ -347,6 +457,7 @@ def _fresh(recipe: Recipe, notes: Notes, asked: dict[str, Page]) -> list[dict[st
     for url, page in asked.items():
         values, unsure = read_page(recipe, page)
         sound = not unsure and all(values[k] is not None for k in usual)
+        sound = sound and (notes.moves or not _moved(url, page.url))
         if sound and notes.knows(page) is not False and not secret_in(url):
             good = {k: v for k, v in values.items() if v is not None and k not in notes.doubts}
             out.append({"url": url, "values": good})
@@ -454,6 +565,7 @@ def _check_list(
         [r for r in new if r] if len(sure) == len(recipe.fields) and len(new) > 1 else fact.values
     )
     notes.see(fact.page)
+    notes.moves |= _moved(fact.about["url"], fact.page.url)
     return replace(recipe, facts=({**fact.about, "values": values},), proven=now())
 
 
@@ -485,17 +597,20 @@ def _another_way(load: Loader, recipe: Recipe) -> Recipe | None:
 def _check_address(recipe: Recipe, url: str) -> None:
     if site(url) != recipe.site:
         raise ResourceError(
-            f"{recipe.name} only reads {recipe.site}. Use learn_site for {site(url) or url}."
+            f"{recipe.called} only reads {recipe.site}. Use learn_site for {site(url) or url}."
         )
     if recipe.way == "data" and url != recipe.like and not any("{" in d for d in recipe.data):
-        raise ResourceError(f"{recipe.name} only reads {recipe.like}.")
+        raise ResourceError(f"{recipe.called} only reads the one page it was taught on.")
 
 
 def _load_all(
-    load: Loader, recipe: Recipe, urls: list[str]
+    load: Loader, recipe: Recipe, urls: list[str], most: float = math.inf
 ) -> tuple[dict[str, Page], dict[str, ResourceError]]:
+    """The pages, or the first of them if together they are too big to hold."""
     pages, problems = {}, {}
     for url in urls:
+        if len(pages) >= ENOUGH and sum(map(heft, pages.values())) > most:
+            break
         try:
             pages[url] = load.page(url, recipe.way, recipe.data, recipe.like)
         except ResourceError as e:
@@ -508,37 +623,54 @@ def run(recipe: Recipe, urls: list[str]) -> tuple[list[dict[str, Any]], dict[str
     urls = [url if "://" in url else web_url(url) for url in urls]
     for url in urls:
         _check_address(recipe, url)
-    notes, told = Notes.of(recipe), {}
+    notes, taught = Notes.of(recipe), recipe.facts
+    recipe = replace(recipe, facts=tuple(notes.facts) or taught)
+    told: dict[str, str] = {}
+    results: dict[str, dict[str, Any]] = {}
     with Loader() as load:
-        pages, problems = _load_all(load, recipe, urls)
-        lost = (
-            recipe.way == "data"
-            and not pages
-            and not any(isinstance(e, Blocked) for e in problems.values())
-        )
-        if len(urls) == 1 and problems and not (lost and recipe.facts):
-            raise problems[urls[0]]
-        read = {url: read_page(recipe, page) for url, page in pages.items()}
-        broken = lost or bool(pages) and _looks_broken(recipe, notes, pages, read)
-        if (pages or lost) and _due(recipe, notes, pages, broken):
-            before = recipe
-            try:
-                recipe, pages, problems = _tested(load, recipe, notes, pages, problems, broken)
-            except ResourceError as e:
-                told = {"test": f"couldn't test it on old answers: {e}"}
-            told |= _repairs(before, recipe, notes)
+        while rest := [url for url in urls if url not in results]:
+            pages, problems = _load_all(load, recipe, rest, MOST_KEPT)
+            lost = (
+                recipe.way == "data"
+                and not pages
+                and not any(isinstance(e, Blocked) for e in problems.values())
+            )
+            if len(urls) == 1 and problems and not (lost and recipe.facts):
+                raise problems[urls[0]]
             read = {url: read_page(recipe, page) for url, page in pages.items()}
-        if len(urls) == 1 and problems:
-            raise problems[urls[0]]
-        results = [
-            {"url": url, "error": str(problems[url])} if url in problems
-            else _result(recipe, notes, url, pages[url], *read[url], told)
-            for url in urls
-        ]  # fmt: skip
-    if pages:
-        _learn_builds(recipe, notes, pages, dict(zip(urls, results)))
-        notes.save(recipe.name)
-    return results, told | _warnings(recipe, notes, results, told)
+            broken = lost or bool(pages) and _looks_broken(recipe, notes, pages, read)
+            if (pages or lost) and _due(recipe, notes, pages, broken):
+                before = recipe
+                try:
+                    recipe, pages, problems = _tested(load, recipe, notes, pages, problems, broken)
+                except ResourceError:
+                    told["test"] = REFUSED
+                if recipe is not before:
+                    told |= _repairs(before, recipe, notes) | _remember(recipe, notes, taught)
+                read = {url: read_page(recipe, page) for url, page in pages.items()}
+            if len(urls) == 1 and problems:
+                raise problems[urls[0]]
+            new = {
+                url: _result(recipe, notes, url, pages[url], *read[url], told) for url in pages
+            } | {url: {"url": url, "error": str(e)} for url, e in problems.items()}
+            _learn_builds(recipe, notes, pages, new)
+            results |= new
+    notes.save(recipe.name)
+    every = [results[url] for url in urls]
+    told |= _warnings(recipe, notes, every, told)
+    if not recipe.ours:
+        told["tool"] = THEIRS if recipe.proven else f"unsure: {UNPROVEN}."
+    return every, told
+
+
+def _remember(recipe: Recipe, notes: Notes, taught: tuple[dict[str, Any], ...]) -> dict[str, str]:
+    """Save it with the answers it was taught. Those from pages somebody asked for stay in the notes."""
+    notes.facts = list(recipe.facts) if recipe.facts != taught else []
+    try:
+        save(replace(recipe, facts=taught))
+    except ResourceError as e:
+        return {"saving": f"this test and its repairs are lost after this call. {e}"}
+    return {}
 
 
 def _due(recipe: Recipe, notes: Notes, pages: dict[str, Page], broken: bool) -> bool:
@@ -549,7 +681,7 @@ def _due(recipe: Recipe, notes: Notes, pages: dict[str, Page], broken: bool) -> 
     failed = notes.broken or notes.notices or notes.gone or not recipe.proven
     if not recipe.facts or failed and not over and days_since(notes.tried) < AGAIN:
         return False
-    return days_since(recipe.proven) > (AGAIN if broken else STALE_LIST if recipe.rows else STALE)
+    return days_since(recipe.proven) > (AGAIN if broken else STALE)
 
 
 def _tested(
@@ -565,8 +697,6 @@ def _tested(
         drawn = check(load, other, notes, seen, broken)
         if drawn is not other and drawn.proven:
             after, pages, problems = drawn, seen, failed
-    if after is not recipe:
-        save(after)
     return after, pages, problems
 
 
@@ -603,9 +733,13 @@ def _result(
     elif recipe.rows and not values:
         flagged = set(everything)
         told.setdefault("rows", f"unsure: {EMPTY}")
+    moved = {}
+    if not notes.moves and _moved(url, page.url):
+        flagged, moved = set(everything), {"came_from": page.url}
+        told.setdefault("moved", MOVED)
     result = {"url": url, "rows": values} if recipe.rows else titled(url, values)
     marked = [name for name in everything if name in flagged]
-    return result | ({"unsure": marked} if marked else {})
+    return result | moved | ({"unsure": marked} if marked else {})
 
 
 def _learn_builds(
@@ -639,6 +773,4 @@ def _warnings(
             out[name] = f"unsure: {why}."
     if notes.gone:
         out["test"] = f"broken: {PAGES_GONE}. {TEACH}"
-    if not recipe.proven and not out:
-        out["tool"] = f"unsure: {UNPROVEN}."
     return out

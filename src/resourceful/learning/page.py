@@ -4,10 +4,12 @@ import json
 import re
 import unicodedata
 from bisect import bisect_left
-from collections import Counter
+from collections import Counter, defaultdict
+from contextlib import contextmanager
 from functools import lru_cache
-from html import unescape
 from itertools import islice
+from math import isfinite
+from time import monotonic
 from urllib.parse import urljoin
 
 import lxml.etree
@@ -20,7 +22,9 @@ MOST_ATTRIBUTES = 2000  # On one element. The parser's work grows with the squar
 DEEPEST = 1000  # Elements inside elements. Browsers stop at 512, the parser at 2048.
 DEEPEST_DATA = 60  # Lists and objects inside each other, in JSON.
 MOST_CLASSES = 5000  # characters
+NUMBERED = " #"  # "type #2" is the second of two columns with the heading "type"
 MOST_COVERED = 1_000_000  # Places in all the tables. One cell can claim to cover a million.
+LONGEST = 20  # seconds to read one page with one recipe
 SKIP = {"script", "style", "noscript", "template", "svg", "iframe"}
 INLINE = {
     "a", "abbr", "b", "bdi", "bdo", "cite", "code", "em", "font", "i", "kbd", "mark", "q", "s",
@@ -38,7 +42,8 @@ ATTRIBUTE = rb"""[\s/]*+[^\s/>][^\s/>=]*+(?:\s*+=\s*+(?:"[^"]*+"?|'[^']*+'?|[^\s
 ATTRIBUTES = re.compile(ATTRIBUTE)
 TAG = re.compile(rb"<[a-zA-Z][^\s>/]*+(?:" + ATTRIBUTE + rb")*+")
 NOTE = re.compile(r"\[\w{1,3}\]")  # Wikipedia's footnote marks
-HIDDEN = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u200e\u200f\u2060\ufeff\u00ad"), None)
+HIDDEN = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u200e\u200f\u2060\ufeff\u00ad"))
+HIDDEN |= dict.fromkeys(range(0xD800, 0xE000))  # half an emoji, cut in two by a script
 
 
 @lru_cache(
@@ -80,6 +85,8 @@ def _num(s, before=""):
         value = float(s)
     except ValueError:
         return None
+    if not isfinite(value):
+        return None
     if re.search(r"(?:^|[\s(£$€])[-\u2212]$|^[-\u2212][£$€]?$", before):
         value = -value
     return int(value) if value.is_integer() else value
@@ -89,7 +96,8 @@ def numbers(text):
     """Every number in a text, with where it starts and ends."""
     whole = GROUPED.fullmatch(text)
     spans = [whole.span(1)] if whole else [m.span() for m in NUMBER.finditer(text)]
-    return [(_num(text[a:b], text[:a]), a, b) for a, b in spans]
+    found = [(_num(text[a:b], text[max(0, a - 3) : a]), a, b) for a, b in spans]
+    return [f for f in found if f[0] is not None]
 
 
 class Page:
@@ -126,9 +134,12 @@ class Page:
         self._bag = None
         self._id_heads = None
         self._grids = {}
+        self._columns = None
         self._covered = 0
         self._cell_labels = {}
         self._start = {}
+        self._spans = {}
+        self._until = None
         self._json = None
         self.scripts = []
         self._walk(root)
@@ -225,7 +236,9 @@ class Page:
 
     def span(self, a, b):
         """Treat sibling elements a..b as one, for records spread over several table rows."""
-        v = len(self.last)
+        if (a, b) in self._spans:
+            return self._spans[a, b]
+        v = self._spans[a, b] = len(self.last)
         self._start[v] = a
         self.last.append(self.last[b])
         self.parent.append(-1)
@@ -233,6 +246,21 @@ class Page:
         self.c0.append(self.c0[a])
         self.c1.append(self.c1[b])
         return v
+
+    # --- time
+
+    @contextmanager
+    def time_limit(self):
+        """For as long as this lasts, a recipe that takes too long to read the page is stopped."""
+        self._until = monotonic() + LONGEST
+        try:
+            yield
+        finally:
+            self._until = None
+
+    def check_time(self):
+        if self._until and monotonic() > self._until:
+            raise ResourceError(f"Reading this page took more than {LONGEST} seconds.")
 
     def bulk_id(self, name):
         """Is this one of hundreds of ids stamped out by a machine, like Wikipedia's mwlQ?"""
@@ -332,6 +360,22 @@ class Page:
             self._grids[table] = self._lay_out(table)
         return self._grids[table].get(row)
 
+    def columns(self):
+        """Every column heading on the page, as `grid` names them."""
+        if self._columns is None:
+            lines = (self.grid(r) or {} for r in self.by_tag.get("tr", ()))
+            self._columns = {name for line in lines for name in line}
+        return self._columns
+
+    def hidden(self, i):
+        """Is this in a part of the page that a visitor can't see, like a tab that isn't open?"""
+        while i >= 0:
+            style = (self.els[i].get("style") or "").replace(" ", "").casefold()
+            if "display:none" in style or self.els[i].get("hidden") is not None:
+                return True
+            i = self.parent[i]
+        return False
+
     def up_to(self, i, tags):
         """The closest element of these kinds around i, or i itself."""
         while i >= 0 and self.tag[i] not in tags:
@@ -356,11 +400,17 @@ class Page:
             cells = set(lines[r].values())
             again = self._says(lines[r]) in headings
             across = len(cells) == 1 and len(lines[r]) >= max(3, len(names) // 2)
-            out[r] = (
-                {}
-                if k < len(top) or again or across
-                else {names[n]: c for n, c in lines[r].items() if n in names}
-            )
+            out[r] = {} if k < len(top) or again or across else self._named(names, lines[r])
+        return out
+
+    def _named(self, names, line):
+        """A cell across two columns of one heading is the first of them, and there is no second."""
+        out, seen = {}, set()
+        for n, c in line.items():
+            part = (c, names.get(n, "").partition(NUMBERED)[0])
+            if n in names and not (NUMBERED in names[n] and part in seen):
+                out[names[n]] = c
+            seen.add(part)
         return out
 
     def _says(self, line):
@@ -412,7 +462,8 @@ class Page:
         return out
 
     def _names(self, top):
-        """A name for each column. Ones that share a heading also get the heading above it."""
+        """A name for each column. Ones that share a heading also get the heading above it, and if
+        that is no help either, a number."""
         said = {}
         for line in top:
             for n, c in line.items():
@@ -422,8 +473,14 @@ class Page:
         said = {n: texts for n, texts in said.items() if texts}
         lasts = Counter(texts[-1] for texts in said.values())
         names = {n: t[-1] if lasts[t[-1]] == 1 else " > ".join(t) for n, t in said.items()}
-        twice = Counter(names.values())
-        return {n: name for n, name in names.items() if twice[name] == 1 and len(name) <= 80}
+        alike = defaultdict(list)
+        for n in sorted(names):
+            alike[names[n]].append(n)
+        return {
+            n: f"{name}{NUMBERED}{k + 1}" if len(columns) > 1 else name
+            for name, columns in alike.items() if len(name) <= 80
+            for k, n in enumerate(columns)
+        }  # fmt: skip
 
     # --- embedded data
 
@@ -526,6 +583,4 @@ def clean(value) -> str:
     if isinstance(value, float) and value.is_integer():
         value = int(value)
     text = str(value)
-    if "&" in text and ";" in text:
-        text = unescape(text)
     return norm(text)

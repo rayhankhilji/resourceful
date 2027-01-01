@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from resourceful.learning import load, recipe
+from resourceful.learning import keep, load, recipe
 from resourceful.learning.page import Page
 from resourceful.learning.rows import find_rows_again
 from resourceful.lib import net
@@ -87,7 +87,9 @@ class Shop:
         self.tool = self.teach(f"{site.url}/p/desk", FIRST)
 
     def teach(self, url, want):
-        return use("learn_site", {"url": url, "want": want, "name": "shop"})["tool"]
+        self.tool = use("learn_site", {"url": url, "want": want, "name": "shop"})["tool"]
+        self.taught = self.recipe.facts
+        return self.tool
 
     def show(self, *designs):
         """Every product in this design, or in each of several designs by turns."""
@@ -111,6 +113,16 @@ class Shop:
     @property
     def recipe(self):
         return recipe.all_recipes()[self.tool]
+
+    @property
+    def remembered(self):
+        """What it is tested on now. This is never in the recipe, which may be shared."""
+        assert self.recipe.facts == self.taught
+        return [f["values"] for f in json.loads(self.notes.read_text("utf-8"))["facts"]]
+
+    @property
+    def notes(self):
+        return recipe.private(f"{self.tool}.json")
 
 
 @pytest.fixture
@@ -149,12 +161,89 @@ def test_the_old_price_elsewhere_on_the_page_never_replaces_the_new_one(shop, ex
     assert shop.recipe.fields == before
 
 
+@pytest.mark.parametrize("design", [
+    '<h2>{title}</h2><p class="by">{brand}</p><i>Regular price</i> <i class="o">{price}</i> <b>{new}</b>',
+    '<h2>{title}</h2><p class="by">{brand}</p><b>{new}</b> <i class="o">({price} excl. VAT)</i>',
+    '<h2>{title}</h2><p class="by">{brand}</p><b>{new}</b><div class="reviews"><p>{price}</p></div>',
+    '<h2>{title}</h2><p class="by">{brand}</p><b>{new}</b><script type="application/json">["{price}"]</script>',
+], ids=["a regular price", "without tax", "a visitor's review", "stale data"])  # fmt: skip
+@pytest.mark.parametrize("alike", [False, True], ids=["far apart", "prices alike"])
+def test_an_old_price_that_is_found_elsewhere_is_never_sure(shop, design, alike):
+    """Also in a shop where everything costs about the same."""
+    usual = {k: f"£{41.5 + 2.75 * n:.2f}" if alike else GOODS[k][1] for n, k in enumerate(GOODS)}
+    price_of = {GOODS[k][0]: price for k, price in usual.items()}
+    shop.show(lambda t, p, b, s: plain(t, price_of[t], b, s))
+    shop.teach(f"{shop.site.url}/p/desk", FIRST | {"price": usual["desk"]})
+
+    def dearer(title, _, brand, stock):
+        price = price_of[title]
+        return page(design.format(title=title, brand=brand, price=price, new=times(price, 1.1)))
+
+    shop.show(dearer)
+    shop.later()
+    got, _ = shop.read()
+    for path, result in got.items():
+        assert result["title"] == GOODS[path][0]
+        assert "price" in result["unsure"]
+
+
+def test_a_price_found_in_data_is_still_written_as_it_was(shop):
+    dear = {"Copper Pan": 1118.6}
+
+    def numbers_only(title, price, brand, stock):
+        cost = dear.get(title, float(price[1:]))
+        return as_data(title, cost, brand, int(stock))
+
+    shop.show(numbers_only)
+    shop.later()
+    got, _ = shop.read()
+    assert got["hook"]["price"] == "£9.80"
+    assert got["tray"]["price"] == "£72.00"
+    assert got["pan"]["price"] == "1118.6"  # Nobody knows how this shop writes thousands.
+
+
+@pytest.mark.parametrize(
+    ("value", "before", "said"),
+    [
+        ("55.4", ["£1,249.00", "£38.50"], "£55.40"), ("1249", ["£1,249.00", "£38.50"], "£1,249.00"),
+        ("1249.5", ["1.249,00 €"], "1.249,50 €"), ("12", ["$5", "$80"], "$12"), ("12.5", ["$5"], "12.5"),
+        ("55.4", ["£5", "£5.50"], "55.4"), ("55", ["12 reviews"], "55"), ("£5", ["£7.00"], "£5"),
+    ],
+)  # fmt: skip
+def test_how_a_bare_number_is_written(value, before, said):
+    assert keep._as_printed(value, before) == said
+
+
+def test_values_unlike_any_before_are_marked_at_once(shop):
+    """It was tested just now, so nothing is mended yet."""
+    shop.show(lambda t, p, b, s: plain(t[:7] + "…", f"<s>{p}</s> {times(p, 0.8)}", b, s))
+    got, _ = shop.read("tray")
+    assert got["tray"]["unsure"] == ["title", "price"]
+
+
+def test_a_number_in_another_unit_is_marked_by_the_next_test(site):
+    def sized(unit, by):
+        for k, (path, (title, *_)) in enumerate(GOODS.items()):
+            size = f"<p class='w'>Width: {(20 + 7 * k) * by} {unit}</p>"
+            site.pages[f"/p/{path}"] = page(f"<h1>{title}</h1>{size}")
+
+    shop = Shop(site)
+    sized("cm", 1)
+    recipe.forget("shop")
+    shop.teach(f"{site.url}/p/desk", {"title": "Oak Desk", "width": 20})
+    sized("mm", 10)
+    shop.later()
+    got, notes = shop.read("tray")
+    assert got["tray"]["unsure"] == ["width"]
+    assert "ten, a hundred or a thousand times" in notes["width"]
+
+
 def test_changed_values_become_the_new_facts(shop):
     shop.show(lambda t, p, b, s: plain(t, times(p, 2), b, s))
     for _ in range(4):  # a quick test takes two pages at a time
         shop.later()
         assert "price" not in shop.read()[1]
-    remembered = {f["values"]["title"]: f["values"].get("price") for f in shop.recipe.facts}
+    remembered = {known["title"]: known.get("price") for known in shop.remembered}
     assert remembered["Oak Desk"] == "£498.00"
     assert remembered["Wool Rug"] == "£824.00"
 
@@ -337,7 +426,7 @@ def test_pages_that_are_gone_make_way_for_others_while_all_is_well(shop):
         del shop.site.pages[f"/p/{k}"]
     shop.later()
     assert not shop.read()[1]
-    assert {f["values"]["title"] for f in shop.recipe.facts} == {
+    assert {known["title"] for known in shop.remembered} == {
         "Brass Hook",
         "Marble Tray",
         "Copper Pan",
@@ -438,7 +527,7 @@ def test_a_short_list_of_other_things_in_the_old_place_is_not_enough(goods):
 def test_a_list_with_only_new_rows_is_fine_and_remembers_them(goods):
     got, notes = rows_after(goods, table(OTHERS))
     assert (got["rows"], notes) == (OTHERS, {})
-    assert goods.recipe.facts[0]["values"] == OTHERS
+    assert goods.remembered == [OTHERS]
     got, _ = rows_after(goods, cards(OTHERS))  # so that it can be mended a year later
     assert got["rows"] == OTHERS
 
@@ -461,7 +550,9 @@ def test_rows_are_found_again_without_the_values_that_changed():
 def handed_over(shop, **changes):
     """The tool's file as it would come from another machine, which says it was just tested."""
     file = recipe.folder() / f"{shop.tool}.json"
-    raw = json.loads(file.read_text("utf-8")) | {"proven": recipe.now()} | changes
+    raw = (
+        json.loads(file.read_text("utf-8")) | {"proven": recipe.now(), "stamp": "x" * 64} | changes
+    )
     file.write_text(json.dumps(raw), "utf-8")
 
 
@@ -474,7 +565,8 @@ def test_a_strangers_tool_proves_itself_the_first_time_and_not_again(shop):
     )(pages)
     got, notes = shop.read("tray")
     assert sure(got["tray"]) == facts("tray")
-    assert not notes
+    assert list(notes) == ["tool"]
+    assert "made by someone else" in notes["tool"]
     assert "/p/lamp" in asked
     asked.clear()
     shop.read("tray")
@@ -511,20 +603,35 @@ def test_notes_about_an_earlier_tool_of_the_same_name_are_not_used(shop):
     shop.everywhere(NOTICES["an error"])
     shop.later()
     shop.read()
-    notes = recipe.folder() / ".notes" / f"{shop.tool}.json"
+    notes = shop.notes
     assert json.loads(notes.read_text("utf-8"))["notices"]
     shop.show(plain)
-    recipe.forget(shop.tool)
-    notes.write_text(
-        notes.read_text("utf-8").replace(shop.site.url, "https://example.com"), "utf-8"
-    )
+    old = notes.read_text("utf-8")
+    assert recipe.forget(shop.tool)
+    assert not notes.exists()
+    notes.write_text(old.replace(shop.site.url, "https://example.com"), "utf-8")
     shop.teach(f"{shop.site.url}/p/desk", FIRST)
     assert sure(shop.read("tray")[0]["tray"]) == facts("tray")
 
 
-@pytest.mark.parametrize("text", ["", "[]", '{"recipe": 5}', '{"what": 1}'])
+def test_a_tool_taught_again_starts_without_old_notes(shop):
+    before = shop.recipe.made
+    shop.teach(f"{shop.site.url}/p/desk", FIRST)
+    assert shop.recipe.made != before  # however fast it was
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "", "[]", '{"recipe": 5}', '{"what": 1}', "[" * 200_000, "x" * 2_000_000,
+        *('{"recipe": "ABOUT", ' + part + "}" for part in (
+            '"builds": [5]', '"notices": 5', '"doubts": ["a"]', '"broken": {"price": 5}', '"tried": 5',
+            '"facts": [{"url": "https://elsewhere.com/", "values": {"price": "£1"}}]', '"facts": [7]',
+            '"builds": [{"names": "a b c", "pages": 5}]', '"facts": [{"url": "HERE", "values": ["a"]}]',
+        )),
+    ],
+)  # fmt: skip
 def test_damaged_notes_are_ignored(shop, text):
-    notes = recipe.folder() / ".notes" / f"{shop.tool}.json"
-    notes.parent.mkdir(exist_ok=True)
-    notes.write_text(text, "utf-8")
+    about = f"{shop.recipe.made} {shop.recipe.like}"
+    shop.notes.write_text(text.replace("ABOUT", about).replace("HERE", shop.recipe.like), "utf-8")
     assert sure(shop.read("tray")[0]["tray"]) == facts("tray")

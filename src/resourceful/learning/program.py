@@ -1,17 +1,22 @@
 """Runs a recipe on a page. A recipe is data; this file is everything it is able to do."""
 
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from typing import NamedTuple
 from urllib.parse import urljoin
 
 from .page import clean, label, norm, number, numbers
+
+FIRST = {"up", "sib", "follow", "col"}
 
 
 def locate(page, steps, scope=None):
     """Follow the steps to one element. Returns its index, or None."""
     cur = scope
     for s in steps:
+        page.check_time()
+        if cur is None and not FIRST.isdisjoint(s):
+            return None  # these start from another element, and there is none
         if "id" in s:
             i = page.by_id.get(s["id"])
             if i is None or not page.inside(i, scope):
@@ -31,7 +36,7 @@ def locate(page, steps, scope=None):
             kids = page.children(cur) if cur is not None else page.by_tag.get("body", [])[:1]
             cur = _nth([i for i in kids if page.tag[i] == s["child"]], s.get("n", 0))
         elif "col" in s:  # the cell under this heading, which may have begun in a row above
-            row = page.up_to(cur, ("tr",)) if cur is not None else None
+            row = page.up_to(cur, ("tr",))
             cur = (page.grid(row) or {}).get(s["col"]) if row is not None else None
         elif "up" in s:
             for _ in range(s["up"]):
@@ -131,6 +136,8 @@ def cut(text, c):
         if not -len(found) <= k < len(found):
             return None
         _, a, b = found[k]
+        if re.match(r"[kKMB](?!\w)", text[b:]):
+            b += 1  # 7.04k isn't 7.04
         # 2.1.0-alpha1 is not version 2.1.0
         return None if "." in text[a:b] and re.match(r"[-+][A-Za-z]", text[b:]) else text[a:b]
     if "word" in c:
@@ -159,6 +166,8 @@ def source(page, p, scope=None):
         if value is None or isinstance(value, (dict, list)):
             return None, None
         return clean(value), p["json"]
+    if isinstance(scope, dict):
+        return None, None  # a record from data isn't anywhere on the page
     if "said" in p:  # the piece of text k places after the piece that says exactly this
         lo, hi = (0, len(page.chunks)) if scope is None else (page.c0[scope], page.c1[scope])
         k = _nth([k for k in page.said().get(p["said"], ()) if lo <= k < hi], p.get("n", 0))
@@ -172,7 +181,8 @@ def source(page, p, scope=None):
         text = page.text(i)
         return (text, page.c0[i]) if len(text) <= 20_000 else (None, None)
     if take[0] == "@":
-        return norm(page.els[i].get(take[1:])), f"{take}{i}"
+        el = page.els[i] if i < len(page.els) else {}
+        return norm(el.get(take[1:])), f"{take}{i}"
     own = [k for k in range(page.c0[i], page.c1[i]) if page.owner[k] == i]
     k = _nth(own, int(take[3:]))  # "own2": the element's third direct piece of text
     return (None, None) if k is None else (norm(page.chunks[k]), k)
@@ -181,6 +191,15 @@ def source(page, p, scope=None):
 def run(page, p, scope=None):
     """One program on one page -> text or None. Never raises on a strange page."""
     return cut(source(page, p, scope)[0], p.get("cut"))
+
+
+def prints(page, t):
+    return t in page.said() or t in page.opens() or t in page.columns()
+
+
+def goes_by(page, t):
+    """Is this label on the page, for one or for several?"""
+    return any(prints(page, x) for x in (t, t.removesuffix("s"), f"{t}s"))
 
 
 def classes(page, i):
@@ -203,6 +222,17 @@ SIGNS = re.compile(r"[%$€£¥₹₩₽]|\b(?:USD|EUR|GBP|CHF|SEK|NOK|DKK|PLN|k
 
 def signs(text):
     return sorted({s.casefold() for s in SIGNS.findall(text)})
+
+
+CUT_OFF = re.compile(r"(?:…|\.\.\.)$")
+SIZED = re.compile(r"\d\s?[kKMB](?!\w)")  # 7k, 1.2 M
+DOTTED = re.compile(r"(?<![\d.])\d{1,3}\.\d{3}(?![\d.])")  # 8.400, which may be either
+
+
+def oddities(text, kind=None):
+    """What makes a text something else than it seems. Most of it only matters to a number."""
+    signs = {"cut": CUT_OFF} | ({"size": SIZED, "dot": DOTTED} if kind == "number" else {})
+    return {name for name, sign in signs.items() if sign.search(text)}
 
 
 def empty(text):
@@ -269,8 +299,7 @@ def answer(page, field, scope=None):
     votes, silent, odd = [], {}, []
     for k, p in enumerate(field["programs"]):
         w, spot = p.get("w", 1.0), p.get("spot", 100 + k)
-        text, place = source(page, p["do"], scope)
-        out = cut(text, p["do"].get("cut"))
+        out, place = _said(page, field, p["do"], scope)
         if any(spot in spots and not same(value, out) for value, spots, _ in votes):
             w *= ECHO  # the strongest speaks for the spot, and a weaker copy only objects
         if out is None or not fits(field.get("shape"), out):
@@ -289,23 +318,64 @@ def answer(page, field, scope=None):
         return _odd_one(page, field, odd, scope)
     value, spots, place = max(votes, key=lambda v: pooled(v[1]))
     against = [{k: w for k, w in v[1].items()} for v in votes if v[1] is not spots]
-    said = _witnessed(page, field, value, scope)
+    said, named = _witnessed(page, field, value, scope), _named(page, field)
+    if said is False:  # the field's own label knows better, if another program agrees with it
+        for v in votes:
+            if _witnessed(page, field, v[0], scope):
+                (value, spots, place), said = v, True
+        against = [v[1] for v in votes if v[1] is not spots]
     if said:  # copies that point at the same spot can't contradict the label printed there
         against = [{k: w for k, w in other.items() if k not in spots} for other in against]
     else:
         against.append(silent)
     backing = pooled(spots) + bool(said)  # its printed label is a witness of its own
     sure = backing / (backing + sum(map(pooled, against)))
-    if said is False and sure < SURE:
+    if sure < SURE and (said is False or not named):
         return Answer(None, 0.0)
-    if said is False or not _fitting(page, field, value, scope):
+    if said is False or not named or not _fitting(page, field, value, scope):
         sure = min(sure, DOUBTFUL)
-    return Answer(value, round(min(sure, field.get("most", 1.0)), 3), place)
+    if _contested(page, field, value, scope):
+        sure = min(sure, field.get("most", 1.0))
+    return Answer(value, round(sure, 3), place)
+
+
+HEADINGS = {"th", "dt", "label", "h1", "h2", "h3", "h4", "h5", "h6"}
+
+
+def in_heading(page, place):
+    """Is this piece of text in a heading or a label?"""
+    if not isinstance(place, int):
+        return False
+    i = page.up_to(page.owner[place], HEADINGS | {"td", "dd", "li", "p", "div", "body"})
+    return i is not None and page.tag[i] in HEADINGS
+
+
+def _said(page, field, do, scope):
+    """What one program reads, and where. After an empty value comes the next label, which isn't it."""
+    text, place = source(page, do, scope)
+    out = cut(text, do.get("cut"))
+    if out is not None and (
+        label(out) in field.get("never", ()) or field.get("plain") and in_heading(page, place)
+    ):
+        return None, place
+    return out, place
+
+
+def _named(page, field):
+    """Does the page print any of the names this goes by?"""
+    return "called" not in field or any(goes_by(page, t) for t in field["called"])
+
+
+def _contested(page, field, value, scope):
+    """Is a question about this field still open? Not on a page where every rival says the same."""
+    if "rivals" not in field:
+        return "most" in field
+    return not all(same(_said(page, field, do, scope)[0], value) for do in field["rivals"])
 
 
 def _odd_one(page, field, odd, scope):
     """ "Free" where a price was: worth telling, but never as something to rely on."""
-    for out, kind, w, place in odd:
+    for out, kind, w, place in odd if _named(page, field) else ():
         backed = w >= 1 or any(same(out, o) and k != kind for o, k, _, _ in odd)
         if len(out) <= 60 and backed and _witnessed(page, field, out, scope) is not False:
             return Answer(out, 0.1, place)
@@ -313,11 +383,19 @@ def _odd_one(page, field, odd, scope):
 
 
 def _witnessed(page, field, value, scope):
-    """Does the field's own printed label say so? None if it never had one."""
-    if not field.get("witness"):
-        return None
-    heard = (run(page, w, scope) for w in field["witness"])
-    return same(next((h for h in heard if h is not None), None), value)
+    """Does the field's own printed label say so? None if it says nothing."""
+    heard = (_said(page, field, w, scope)[0] for w in field.get("witness", ()))
+    heard = next((h for h in heard if h is not None), None)
+    return None if heard is None else same(heard, value)
+
+
+def _other_unit(page, do, value, scope):
+    """Is this 340 mm, where it used to be cm?"""
+    unit = do.get("cut", {}).get("unit")
+    if not unit or not same(run(page, do, scope), value):
+        return False
+    after = source(page, do, scope)[0].partition(value)[2]
+    return not re.match(rf"\s?{re.escape(unit)}(?!\w)", after, re.IGNORECASE)
 
 
 def _fitting(page, field, value, scope):
@@ -326,6 +404,12 @@ def _fitting(page, field, value, scope):
     if "signs" in shape and not set(shape["signs"]) & set(signs(value)):
         return False
     if shape.get("unit") and not any(c.isalpha() for c in value):
+        return False
+    if len(numbers(value)) > shape.get("count", 100):
+        return False  # two prices, where there was one
+    if "odd" in shape and oddities(value, field.get("as")) - set(shape["odd"]):
+        return False
+    if any(_other_unit(page, p["do"], value, scope) for p in field["programs"]):
         return False
     after = label(run(page, field["then"][0], scope)) if "then" in field else ""
     if any(c.isdigit() for c in after) and after != field["then"][1]:
@@ -370,9 +454,13 @@ def _record(page, fields, scope=None):
 
 def use(page, recipe):
     """The whole recipe on a page -> {"field": value}, {"field": sureness}."""
-    got = _record(page, recipe["fields"])
+    with page.time_limit():
+        got = _record(page, recipe["fields"])
     out = {k: convert(a.value, recipe["fields"][k].get("as"), page.base) for k, a in got.items()}
     return out, {k: a.sure for k, a in got.items()}
+
+
+MOST_ROWS = 5000
 
 
 def rows_of(page, spec):
@@ -382,19 +470,25 @@ def rows_of(page, spec):
         data = dig(docs[spec["json"]], spec["at"]) if spec["json"] in docs else None
         if not isinstance(data, list):
             return []
-        return [x for x in data if isinstance(x, (dict, str, int, float))][:5000]
+        return [x for x in data if isinstance(x, dict)][:MOST_ROWS]
     hits = []
-    for where in _containers(page, spec.get("in")):
+    for where in _containers(page, spec.get("in"), spec.get("shown")):
         found = find(page, spec["each"], where)
         hits += [i for i in found if not spec.get("direct") or page.parent[i] == where]
     if spec.get("run"):
-        out = []
-        for a, b in zip(hits, [*hits[1:], None]):
-            mates = [k for k in page.children(page.parent[a]) if k >= a and (b is None or k < b)]
-            out.append(page.span(a, mates[-1]))
+        out, mates = [], {}
+        for a, b in zip(hits[:MOST_ROWS], [*hits[1:], len(page.els)]):
+            up = page.parent[a]
+            if up not in mates:
+                mates[up] = page.children(up)
+            out.append(page.span(a, mates[up][bisect_left(mates[up], b) - 1]))
         return out
     hits = [i for i in hits if page.grid(i) != {}]  # column headings are no record
-    return (hits or _under(page, spec.get("heads")))[:5000]
+    heads = set(spec.get("heads") or ())
+    table = lambda i: page.up_to(i, ("table",))
+    right = {table(i) for i in hits if heads and heads <= set(page.grid(i) or ())}
+    ours = [i for i in hits if table(i) in right]  # not the rows of the table beside it
+    return (ours or hits or _under(page, heads))[:MOST_ROWS]
 
 
 def _under(page, heads):
@@ -406,14 +500,25 @@ def _under(page, heads):
     return max(tables.values(), key=len, default=[])
 
 
-def _containers(page, steps):
+def _containers(page, steps, shown=False):
     """Where the records are: the whole page, one place, or every place that repeats an id."""
     if not steps:
         return [None]
+    if shown:
+        return [i for i in built_alike(page, steps) if not page.hidden(i)][:1]
     if len(steps) == 1 and "id" in steps[0]:
         return page.attr_hits("id", steps[0]["id"])
     where = locate(page, steps)
     return [] if where is None else [where]
+
+
+def built_alike(page, steps):
+    """Every place that fits these steps, not only the first. One table may be there for each tab."""
+    first = {k: v for k, v in steps[0].items() if k != "n"} if steps else {}
+    if first.keys().isdisjoint(("class", "attr", "tag")):
+        return []
+    places = (locate(page, steps[1:], i) for i in find(page, first, None))
+    return [i for i in places if i is not None]
 
 
 def use_rows(page, recipe):
@@ -421,9 +526,11 @@ def use_rows(page, recipe):
 
     A row that isn't sure of something says so itself: {"price": "Free", "unsure": ["price"]}.
     """
-    rows, need, fields = [], recipe["rows"].get("need"), recipe["fields"]
-    for scope in rows_of(page, recipe["rows"]):
-        got = _record(page, fields, scope)
+    need, fields = recipe["rows"].get("need"), recipe["fields"]
+    with page.time_limit():
+        read = [_record(page, fields, scope) for scope in rows_of(page, recipe["rows"])]
+    rows = []
+    for got in read:
         row = {
             k: convert(a.value, fields[k].get("as"), page.base) if a.sure else None
             for k, a in got.items()
@@ -496,7 +603,7 @@ STEPS = {
     "tag": {"tag": _text, "n": _nth_ok},
 }  # fmt: skip
 CUTS = {
-    "number": {"number": lambda x: _whole(x, -1, 100), "near": _words},
+    "number": {"number": lambda x: _whole(x, -1, 100), "near": _words, "unit": _text},
     "word": {"word": lambda x: _whole(x, -12, 100)},
     "until": {"until": lambda x: x == "digit"},
     "after": {"after": _text, "before": _text, "end": _flag, "near": _words},
@@ -541,6 +648,9 @@ def _bad_path(steps):
     return None
 
 
+ATTRIBUTE = re.compile(r"@[A-Za-z_:][\w:.-]*", re.ASCII)
+
+
 def _bad_program(p):
     if not isinstance(p, dict):
         return "a program isn't a group of named parts"
@@ -565,7 +675,7 @@ def _bad_program(p):
         take = p.get("take", "text")
         if not why and not (
             take == "text"
-            or _text(take) and (take[0] == "@" and len(take) > 1 or take[:3] == "own" and take[3:].isdecimal() and len(take) < 7)
+            or _text(take) and (ATTRIBUTE.fullmatch(take) or take[:3] == "own" and take[3:].isdecimal() and len(take) < 7)
         ):  # fmt: skip
             why = "a program takes something that doesn't exist"
     if why:
@@ -582,6 +692,8 @@ SHAPE = {
     "url": _flag,
     "unit": _flag,
     "signs": _words,
+    "count": lambda x: _whole(x, 0, 1000),
+    "odd": lambda x: x == [] or _words(x),
 }
 
 
@@ -605,6 +717,10 @@ def valid(field: dict) -> str | None:
         "then",
         "twins",
         "most",
+        "rivals",
+        "never",
+        "called",
+        "plain",
     }:
         return f"a field has an unknown part {str(min(unknown, key=str))[:40]!r}"
     if "as" in field and field["as"] not in ("number", "url"):
@@ -617,15 +733,17 @@ def valid(field: dict) -> str | None:
             return "a program has missing or unknown parts"
         if not _whole(p.get("spot", 0), 0, 100):
             return "a program's spot makes no sense"
-        if not _text(p.get("kind")) or not _share(p.get("w", 1)) or not _share(p.get("miss", 0)):
+        w = p.get("w", 1)
+        if not _text(p.get("kind")) or not _share(w) or not w or not _share(p.get("miss", 0)):
             return "a program's weight or kind makes no sense"
         if why := _bad_program(p["do"]):
             return why
-    witness = field.get("witness", [])
-    if not isinstance(witness, list) or len(witness) > 4:
-        return "a field's witness isn't a short list of programs"
-    if why := next((why for p in witness if (why := _bad_program(p))), None):
-        return why
+    for part in ("witness", "rivals"):
+        more = field.get(part, [])
+        if not isinstance(more, list) or len(more) > 4:
+            return f"a field's {part} aren't a short list of programs"
+        if why := next((why for p in more if (why := _bad_program(p))), None):
+            return why
     if "then" in field:
         then = field["then"]
         if (
@@ -635,8 +753,10 @@ def valid(field: dict) -> str | None:
             or not _text(then[1])
         ):
             return "what follows a field makes no sense"
-    if not all(_words(field[k], 40) for k in ("within", "twins") if k in field):
+    if not all(_words(field[k], 40) for k in ("within", "twins", "never", "called") if k in field):
         return "a field's surroundings make no sense"
+    if not isinstance(field.get("plain", True), bool):
+        return "a field has a switch that isn't true or false"
     if not _share(field.get("most", 1)):
         return "a field's doubt makes no sense"
     return _bad_shape(field["shape"]) if field.get("shape") else None
@@ -649,7 +769,7 @@ def valid_rows(rows: dict) -> str | None:
     known = (
         {"json", "at", "need"}
         if "json" in rows
-        else {"each", "in", "direct", "run", "need", "heads"}
+        else {"each", "in", "direct", "run", "need", "heads", "shown"}
     )
     if unknown := set(rows) - known:
         return f"its rows have an unknown part {str(min(unknown, key=str))[:40]!r}"
@@ -659,7 +779,7 @@ def valid_rows(rows: dict) -> str | None:
         return "its rows need a field that makes no sense"
     if "json" in rows:
         return _bad_path(rows.get("at")) if _text(rows["json"], LONG) else "its rows have no name"
-    if not all(isinstance(rows.get(k, True), bool) for k in ("direct", "run")):
+    if not all(isinstance(rows.get(k, True), bool) for k in ("direct", "run", "shown")):
         return "its rows have a switch that isn't true or false"
     each = {k: STEPS[k] for k in ("class", "attr", "tag")}
     return _bad_steps(rows.get("in", [])) or _parts(rows.get("each"), each, "what its rows are")
