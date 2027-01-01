@@ -8,7 +8,7 @@ from conftest import picture
 from mcp import Client
 
 from resourceful import registry
-from resourceful.cli import main
+from resourceful.cli import _parse_params, main
 from resourceful.registry import ResourceError, find, use
 from resourceful.resources import image_search, video, website, youtube_thumbnails
 from resourceful.server import server
@@ -228,6 +228,14 @@ def test_blocked_downloads_explain_what_to_do():
 def test_srcset_picks_the_largest():
     assert website._largest("/a 1x, /b 2x") == "/b"
     assert website._largest("/only") == "/only"
+
+
+def test_the_command_line_takes_lists_and_objects():
+    assert _parse_params(['want={"a": "1"}', 'more=[{"b": 2}]']) == {
+        "want": {"a": "1"}, "more": [{"b": 2}],
+    }  # fmt: skip
+    with pytest.raises(ResourceError, match="want isn't valid JSON"):
+        _parse_params(['want={"a": }'])
 
 
 def test_cli(capsys):

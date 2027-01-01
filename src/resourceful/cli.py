@@ -16,7 +16,10 @@ def _parse_params(pairs: list[str]) -> dict:
         key, eq, value = pair.partition("=")
         if not eq:
             raise registry.ResourceError(f"Expected key=value, got {pair!r}")
-        params[key] = json.loads(value) if value.startswith("[") else value
+        try:
+            params[key] = json.loads(value) if value.startswith(("[", "{")) else value
+        except ValueError as e:
+            raise registry.ResourceError(f"{key} isn't valid JSON: {e}") from None
     return params
 
 
