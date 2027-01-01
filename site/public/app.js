@@ -121,7 +121,7 @@ draw();
 
 // Teaching it a page: pick something on the first, and the same hole opens in the others.
 const LINES = [["number", "dim"], ["title", "big"], ["date", ""], ["author", ""], ["status", ""]];
-const picked = new Set(["title", "date"]);
+const picked = new Set(["title", "date", "author"]);
 const sheets = $("#sheets"), got = $("#got");
 pages.forEach((page, i) => {
   const first = i === 0;
@@ -143,7 +143,8 @@ function cut() {
     else { line.classList.toggle("hole", on); line.setAttribute("aria-hidden", i > 0 && !on); }
   }));
   const keys = LINES.map(([key]) => key).filter(key => picked.has(key));
-  const row = (cell, page) => make("tr", {}, ...keys.map(key => make(cell, { textContent: page ? page[key] : key })));
+  const row = (cell, page) => make("tr", {}, ...keys.map(key => make(cell, { textContent: page ? page[key] : key },
+    ...(page?.unsure?.includes(key) ? [make("span", { className: "maybe", textContent: "not sure" })] : []))));
   got.replaceChildren(make("caption", { textContent: keys.length ? "What your agent gets" : "Pick something on the first page" }),
     make("thead", {}, row("th")), make("tbody", {}, ...pages.map(page => row("td", page))));
 }

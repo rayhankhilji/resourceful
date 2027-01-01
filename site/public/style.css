@@ -187,6 +187,7 @@ footer div{display:flex;flex-wrap:wrap;gap:.6em 2em;justify-content:space-betwee
 .got table{border-collapse:collapse;width:100%;font-size:.92em}.got caption{text-align:left;font-weight:600;padding:1.1em clamp(18px,1.8vw,28px) .3em}
 .got th,.got td{text-align:left;padding:.5em 1em;vertical-align:top}.got th:first-child,.got td:first-child{padding-left:clamp(18px,1.8vw,28px)}
 .got thead th{font-weight:600;color:var(--red)}.got tbody tr:last-child td{padding-bottom:1.3em}
+.maybe{display:inline-block;margin-left:.6em;padding:0 .55em;border-radius:5px;background:var(--pink);color:var(--ink);font-size:.85em}
 .past{background:var(--pale)}
 .chart{position:relative;margin-top:clamp(36px,5vw,64px);touch-action:pan-y}
 .chart svg{width:100%;height:auto;overflow:visible}
