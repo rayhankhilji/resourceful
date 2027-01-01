@@ -5,6 +5,9 @@ checked before it is asked for, whoever chose it: it has to be public, on the si
 for, and allowed by robots.txt.
 """
 
+import functools
+import gzip
+import mimetypes
 import os
 import re
 import signal
@@ -12,13 +15,15 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import suppress
+from itertools import pairwise
+from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 from urllib.parse import parse_qsl, quote, quote_plus, unquote, urldefrag, urlsplit
 
 import httpx
 
-from ..lib.browser import new_page, playwright, visit
+from ..lib.browser import new_page, playwright, reason, visit
 from ..lib.net import (
     MOST_PAGE,
     Door,
@@ -39,35 +44,54 @@ DRAWING = 45  # seconds a browser may spend on one page
 RUN = 15 * 60  # seconds for everything one call does
 MOST_JSON = 3_000_000  # bytes in one answer
 MOST_ANSWERS = 40
-MOST_KEPT = 1_000_000  # elements, over all the pages held at once
+MOST_KEPT = 300_000  # elements, over all the pages held at once: about 200 MB
+ELEMENT = 250  # bytes of text or data that take up as much memory as one element
+MOST_DRAWN = 200_000_000  # bytes, unpacked, of everything one page in a browser asks for
 EMPTY = "<html><body></body></html>"
 
-# Endings with two parts, in any country: example.co.uk, example.com.au, example.or.jp.
-_SECOND = (
-    "ac art blog co com ed edu firm gen go gob gouv gov gv id ind info ltd me mil net ngo nom "
-    "or org plc police pro sch school web"
-)
-# Anyone can put a server or files of their own on these, so every name there is its own site.
+ENDINGS = Path(__file__).parents[1] / "lib/suffixes.txt.gz"  # See scripts/suffixes.py.
+# Shared hosts that aren't in that list. Every name there is a site of its own too.
 _SHARED = (
-    ".amazonaws.com .amplifyapp.com .appspot.com .awsapprunner.com .azurestaticapps.net "
-    ".azurewebsites.net .backblazeb2.com .blogspot.com .bubbleapps.io .cloudapp.net "
-    ".cloudfront.net .cloudfunctions.net .codesandbox.io .csb.app .ddns.net .deno.dev "
-    ".digitaloceanspaces.com .duckdns.org .dyndns.org .elasticbeanstalk.com .firebaseapp.com "
-    ".fly.dev .framer.app .framer.website .github.io .githubusercontent.com .gitbook.io "
-    ".gitlab.io .glitch.me .googleusercontent.com .herokuapp.com .hf.space .hopto.org .loca.lt "
-    ".lovable.app .myshopify.com .neocities.org .netlify.app .ngrok-free.app .ngrok.app "
-    ".ngrok.io .notion.site .ondigitalocean.app .onrender.com .pages.dev .r2.dev .railway.app "
-    ".readthedocs.io .repl.co .replit.app .run.app .sourceforge.io .streamlit.app .surge.sh "
-    ".translate.goog .trycloudflare.com .up.railway.app .vercel.app .web.app .webflow.io "
-    ".weebly.com .windows.net .wixsite.com .workers.dev .zapto.org"
+    ".000webhostapp.com .amazonaws.com .atlassian.net .awsapprunner.com .azure.com "
+    ".azureedge.net .b-cdn.net .backblazeb2.com .bigcartel.com .codesandbox.io .company.site "
+    ".digitaloceanspaces.com .ecwid.com .fastly.net .firebaseio.com .ghost.io .github.dev "
+    ".gitpod.io .glitch.me .googleusercontent.com .gradio.live .hashnode.dev .jimdosite.com "
+    ".kinsta.cloud .koyeb.app .lhr.life .loca.lt .modal.run .mybigcommerce.com "
+    ".mystrikingly.com .neocities.org .nip.io .oraclecloud.com .railway.app .run.app "
+    ".serveo.net .shopifypreview.com .sourceforge.io .sslip.io .stackblitz.io .strikingly.com "
+    ".substack.com .tiiny.site .tumblr.com .webcontainer.io .weebly.com .windows.net "
+    ".wordpress.com .wpengine.com .zendesk.com"
 )
-SECOND, SHARED = set(_SECOND.split()), tuple(_SHARED.split())
+SHARED = tuple(_SHARED.split())
 
 NEVER = {"password", "passwd", "pwd", "pass", "passphrase", "secret", "token", "apikey", "jwt",
          "credential", "credentials", "otp", "signature", "hmac", "csrf", "xsrf"}  # fmt: skip
 SESSION = {"session", "sess", "sid", "auth", "sig", "ticket"}  # Or the 118th session of a congress.
-MAYBE = {"key", "code"}  # An API key, or the name of a book.
-LONG = 12  # characters, before one of those is taken for a secret
+# What comes after one of these, in a path or as a name, lets in whoever has it.
+LINKS = {"reset", "invite", "invitation", "share", "shared", "s", "token", "magic", "login", "signin",
+         "sso", "auth", "verify", "confirm", "activate", "unsubscribe"}  # fmt: skip
+LONG = 12  # characters, before a key or a session is taken for a secret
+PASS = re.compile(
+    r"eyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*"
+)  # What many sites give a visitor who signs in.
+EMAIL = re.compile(r"[\w.+-]+@(?:[\w-]+\.)*[a-z][\w-]*\.[a-z]{2,}", re.IGNORECASE)
+
+
+@functools.cache
+def _endings() -> frozenset[str]:
+    return frozenset(gzip.decompress(ENDINGS.read_bytes()).decode().splitlines())
+
+
+def _owner(host: str) -> str:
+    """The part of a host that someone had to register: one word more than a public ending."""
+    words, endings = host.split("."), _endings()
+    for k in range(len(words) if "." in host else 0):
+        here, above = ".".join(words[k:]), ".".join(words[k + 1 :])
+        if f"!{here}" in endings:
+            return here
+        if here in endings or f"*.{above}" in endings:
+            return ".".join(words[max(0, k - 1) :])
+    return ".".join(words[-2:])
 
 
 def site(url: str) -> str:
@@ -77,34 +101,56 @@ def site(url: str) -> str:
     except ResourceError:
         return ""
     host = parts.hostname or ""
-    words = host.split(".")
-    if len(words) > 2 and not words[-1].isdigit() and not host.endswith(SHARED):
-        two = len(words[-1]) == 2 and words[-2] in SECOND or words[-2:] == ["uk", "com"]
-        host = ".".join(words[-3:] if two else words[-2:])
+    if not host.rpartition(".")[2].isdigit() and ":" not in host and not host.endswith(SHARED):
+        host = _owner(host)
     # Another port is another server, and may be someone else's.
     return f"{host}:{parts.port}" if parts.port else host
 
 
+def _random(value: str) -> bool:
+    """Zx9Qw7pLmN4t7Rb2, unlike top-10-laptops-of-2024."""
+    mixed = any(len(x) >= 8 and re.search(r"\d", x) and re.search(r"[A-Za-z]", x)
+                for x in re.split(r"[-_]", value))  # fmt: skip
+    return mixed and bool(re.fullmatch(r"[\w-]{16,}", value))
+
+
 def secret_in(url: str) -> str | None:
-    """The name of a part that looks like a password, a session or a key. Those aren't for files."""
+    """What looks like a password, a session, a key or a person. Those aren't for files."""
     parts = urlsplit(url)
     if "@" in parts.netloc:
         return "password"
-    named = parse_qsl(parts.query) + parse_qsl(parts.fragment)
+    steps = [unquote(step) for part in (parts.path, parts.fragment) for step in part.split("/")]
+    named = parse_qsl(parts.query, keep_blank_values=True) + parse_qsl(parts.fragment)
+    for text in (*steps, *(t for pair in named for t in pair)):
+        if PASS.search(text):
+            return "what signs someone in"
+        if EMAIL.fullmatch(text):
+            return "an email address"
+    for before, step in pairwise(steps):
+        if before.lower() in LINKS and _random(step):
+            return f"what comes after /{before}/"
     for name, value in named + re.findall(r";([\w.-]+)=([^;/]+)", parts.path):
         words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name).lower()
         words = set(re.split(r"[^a-z]+", words))
         whole = re.sub(r"[^a-z]", "", name.lower())
-        random = len(value) >= LONG and re.search(r"\d", value) and re.search(r"[A-Za-z]", value)
+        mixed = len(value) >= LONG and re.search(r"\d", value) and re.search(r"[A-Za-z]", value)
         if value.startswith("{"):  # A place to fill in, not a value.
             continue
         if words & NEVER or whole.endswith(("token", "password", "secret", "apikey")):
             return name
         if (words & SESSION or "sess" in whole) and len(value) >= LONG:
             return name
-        if words & MAYBE and random:
+        if (whole.endswith("key") or "code" in words) and mixed or words & LINKS and _random(value):
             return name
     return None
+
+
+def refuse_secrets(*urls: str) -> None:
+    for secret in filter(None, map(secret_in, urls)):
+        raise ResourceError(
+            f"The address has a private part, {secret}. A learned tool remembers its addresses "
+            "and may be shared, so learn from the same page without that part."
+        )
 
 
 def _pieces(url: str) -> dict[str, str]:
@@ -166,17 +212,18 @@ def in_step(patterns: tuple[str, ...], page_url: str, taught: str) -> None:
     differ = [k for k in now | then if now.get(k) != then.get(k) and k not in used]
     here, there = (urlsplit(u).netloc.lower().removeprefix("www.") for u in (page_url, taught))
     if differ or here != there:
-        part = here if not differ else repr(now.get(differ[0]) or then.get(differ[0]) or differ[0])
+        asked = repr(now.get(differ[0], "")) if differ else here
+        part = f" in {asked}" if asked != "''" else ""
         raise ResourceError(
-            f"{page_url} differs from the page this tool was taught on ({taught}) in {part}, and "
-            "the tool doesn't know what that changes. Use learn_site on that page."
+            f"{page_url} differs from the page this tool was taught on{part}, and the tool doesn't "
+            "know what that changes. Use learn_site on that page."
         )
 
 
 def _data(answer: httpx.Response) -> Any:
     data = read_json(answer.content)
     if data is None:
-        raise ResourceError(f"{answer.request.url} didn't answer with data this can read.")
+        raise ResourceError("The site didn't answer with data this can read.")
     return data
 
 
@@ -218,10 +265,11 @@ class Loader:
             self._obey(address)
 
     def _on_site(self, url: str, home: str) -> str:
-        address = plain_address(url)
-        if (where := site(address)) != home:
-            raise ResourceError(f"{home} sends visitors to another site, {where}.")
-        return address
+        """Where the site sends a visitor is its own choice of words, so the address isn't told."""
+        with suppress(ResourceError):
+            if site(address := plain_address(url)) == home:
+                return address
+        raise ResourceError(f"{home} sends visitors to another site.")
 
     def _obey(self, url: str) -> None:
         host = urlsplit(url).netloc
@@ -229,7 +277,7 @@ class Loader:
             about = {"site": site(url), "rules": True}
             self._rules[host] = robots(self.http, url, extensions=about)[0]
         if not self._rules[host].can_fetch(CRAWLER, url):
-            raise Blocked(f"{host} asks programs not to read {url} (robots.txt).")
+            raise Blocked(f"{site(url)} asks programs not to read that page (robots.txt).")
 
     def _polite(self, url: str) -> None:
         if time.monotonic() > self._until:
@@ -262,7 +310,7 @@ class Loader:
 
     def _let_go(self) -> None:
         """Forget the oldest pages once together they get too big to hold."""
-        sizes = {key: len(page.els) for key, page in self._pages.items()}
+        sizes = {key: heft(page) for key, page in self._pages.items()}
         while sum(sizes.values()) > MOST_KEPT and len(sizes) > 1:
             oldest = next(iter(sizes))
             del sizes[oldest], self._pages[oldest]
@@ -270,14 +318,16 @@ class Loader:
     def _sent(self, url: str) -> Page:
         about = {"site": site(url)}
         response = fetch_page(self.http, url, seconds=SENDING, extensions=about)
+        size = len(response.content)
         declared = response.headers.get("content-type", "text/html")
         kind = declared.split(";")[0].strip().lower()
         if kind.endswith("json"):
-            return Page(EMPTY, str(response.url), {"itself": _data(response)})
+            return _sized(size, EMPTY, str(response.url), {"itself": _data(response)})
         if "html" not in kind and not kind.startswith("text/"):
-            raise ResourceError(f"{url} is a {kind} file, not a page.")
+            known = mimetypes.guess_extension(kind) or "different kind of"
+            raise ResourceError(f"{url} is a {known} file, not a page.")
         text = response.text if "charset" in declared else response.content
-        return Page(text, str(response.url))
+        return _sized(size, text, str(response.url))
 
     def _drawn(self, url: str) -> Page:
         home = site(url)
@@ -287,22 +337,23 @@ class Loader:
             self._obey(parts.geturl())
             try:
                 self._reach.way(parts.scheme, parts.hostname or "")
-            except httpx.ConnectError as e:
-                raise ResourceError(f"Could not load {address}: {e}") from None
+            except httpx.ConnectError:
+                raise ResourceError(f"Could not find the server of {home}.") from None
 
         if not self._browser:
             self._browser = _Drawing(self._reach)
         try:
             return self._browser.draw(url, before)
-        except _Stuck:
+        except _Stuck as e:
             self._browser.close()
             self._browser = None
-            raise ResourceError(f"{url} kept the browser busy for over {DRAWING} s.") from None
+            raise ResourceError(f"{url} {e}.") from None
 
     def _from_data(self, url: str, patterns: tuple[str, ...], like: str) -> Page:
-        found = {}
+        found, size = {}, 0
         if like:
             in_step(patterns, url, like)
+        data = f"The data behind {url}"
         for pattern in patterns:
             address = self._on_site(fill(pattern, url), site(url))
             self._polite(address)
@@ -310,15 +361,27 @@ class Loader:
             try:
                 answer = fetch(self.http, address, MOST_JSON, seconds=SENDING, extensions=about)
             except httpx.HTTPStatusError as e:
-                raise ResourceError(f"{address} answered HTTP {e.response.status_code}") from None
-            except httpx.HTTPError as e:
-                raise ResourceError(f"Could not read {address}: {type(e).__name__}") from None
+                raise ResourceError(f"{data} answered HTTP {e.response.status_code}") from None
+            except (httpx.HTTPError, httpx.InvalidURL) as e:
+                raise ResourceError(f"Could not read {data}: {type(e).__name__}") from None
             found[pattern] = _data(answer)
-        return Page(EMPTY, url, found)
+            size += len(answer.content)
+        return _sized(size, EMPTY, url, found)
+
+
+def _sized(size: int, *args: Any) -> Page:
+    page = Page(*args)
+    page.size = size
+    return page
+
+
+def heft(page: Page) -> int:
+    """How much memory a page takes, counted in elements."""
+    return len(page.els) + getattr(page, "size", 0) // ELEMENT
 
 
 class _Stuck(Exception):
-    """The browser had to be stopped from outside."""
+    """The browser had to be stopped from outside, and why."""
 
 
 class _Drawing:
@@ -346,7 +409,12 @@ class _Drawing:
         with suppress(playwright.Error):  # It may have been stopped already.
             self._opened.__exit__(None, None, None)
 
-    def _tab(self, before: Callable[[str], None], refused: list[ResourceError]) -> Any:
+    def _tab(
+        self,
+        before: Callable[[str], None],
+        refused: list[ResourceError],
+        count: Callable[..., None],
+    ) -> Any:
         """A new tab that shows `before` where it is about to go, and stays if that refuses.
 
         Playwright only tells of redirects once they have been followed, so this asks the browser.
@@ -366,6 +434,10 @@ class _Drawing:
             with suppress(playwright.Error):  # The page may have moved on by now.
                 line.send(order, about)
 
+        line.on("Network.dataReceived", lambda some: count(some["requestId"], some["dataLength"]))
+        line.on("Network.responseReceived",
+                lambda got: count(got["requestId"], 0, got["response"]["url"]))  # fmt: skip
+        line.send("Network.enable", {"maxTotalBufferSize": 0, "maxResourceBufferSize": 0})
         line.on("Fetch.requestPaused", on_visit)
         line.send("Fetch.enable", {"patterns": [{"resourceType": "Document"}]})
         return tab
@@ -374,29 +446,37 @@ class _Drawing:
         """The page once it has settled, with the data it fetched from its own site."""
         arrived: dict[str, Any] = {}
         refused: list[ResourceError] = []
-        stuck = threading.Event()
+        stopped: list[str] = []
+        sizes: dict[str, int] = {}  # unpacked, which is known here before it fills our own memory
+        names: dict[str, str] = {}
 
-        def stop() -> None:
-            stuck.set()
+        def stop(why: str) -> None:
+            stopped.append(why)
             os.kill(self._pid, signal.SIGTERM)
 
+        def count(request: str, size: int, address: str = "") -> None:
+            names[request] = address or names.get(request, "")
+            sizes[names[request]] = sizes.get(names[request], 0) + size
+            if sum(sizes.values()) > MOST_DRAWN and not stopped:
+                stop(f"asks for more than {MOST_DRAWN // 1_000_000} MB")
+
         # A page can keep its own clock from ticking, so the time is kept out here.
-        alarm = threading.Timer(DRAWING, stop)
+        alarm = threading.Timer(DRAWING, stop, [f"kept the browser busy for over {DRAWING} s"])
         alarm.daemon = True
         alarm.start()
         try:
-            tab = self._tab(before, refused)
-            tab.on("response", lambda response: _keep(response, url, arrived))
+            tab = self._tab(before, refused, count)
+            tab.on("response", lambda response: _keep(response, url, arrived, sizes))
             visit(tab, url, scroll=True)
             html, address = tab.content(), tab.url
         except (ResourceError, playwright.Error) as e:
-            if stuck.is_set():
-                raise _Stuck from None
+            if stopped:
+                raise _Stuck(stopped[0]) from None
             if refused:
                 raise refused[0] from None
             if isinstance(e, ResourceError):
                 raise
-            raise ResourceError(f"Could not read {url}: {e.message.splitlines()[0]}") from None
+            raise ResourceError(f"Could not read {url}: {reason(e)}") from None
         finally:
             with suppress(playwright.Error):  # Windows the page opened go too.
                 for window in self._context.pages:
@@ -406,16 +486,21 @@ class _Drawing:
             raise refused[0] if refused else ResourceError(f"{url} leads away from its site.")
         if len(html) > MOST_PAGE:
             raise ResourceError(f"{url} is larger than {MOST_PAGE // 1_000_000} MB once drawn.")
-        return Page(html, address, arrived)
+        return _sized(
+            len(html) + sum(s for s in sizes.values() if s <= MOST_JSON), html, address, arrived
+        )
 
 
-def _keep(response: Any, url: str, arrived: dict[str, Any]) -> None:
+def _keep(response: Any, url: str, arrived: dict[str, Any], sizes: dict[str, int]) -> None:
     """Remember the data a page fetches from its own site, by an address that fits other pages."""
     ours = site(response.url) == site(url) and not secret_in(response.url)
     json = "json" in response.headers.get("content-type", "")
     if not (ours and json) or response.request.method != "GET" or len(arrived) >= MOST_ANSWERS:
         return
     with suppress(playwright.Error):  # A response the page has already thrown away.
+        response.finished()
+        if sizes.get(response.url, 0) > MOST_JSON:
+            return
         body = response.body()
         if len(body) <= MOST_JSON and (data := read_json(body)) is not None:
             arrived[template(response.url, url)] = data

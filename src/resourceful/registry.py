@@ -159,15 +159,21 @@ def entries() -> list[search.Entry]:
 
 
 def learned() -> dict[str, "Recipe"]:
-    """Tools made here with learn_site, and the ones that came with Resourceful."""
+    """Tools made here with learn_site, the ones that came with Resourceful, and any from others."""
     from .learning.recipe import all_recipes
 
-    return all_recipes()
+    return {r.called: r for r in sorted(all_recipes().values(), key=lambda r: r.ours)}
+
+
+def _from_others(query: str) -> list["Recipe"]:
+    """A stranger picked the words in these, so only their site can bring them up."""
+    asked = query.casefold()
+    return [r for r in learned().values() if not r.ours and r.site in asked]
 
 
 def _learned_entries(recipes: dict[str, "Recipe"]) -> list[search.Entry]:
     entries = []
-    for recipe in recipes.values():
+    for recipe in (r for r in recipes.values() if r.ours):
         what = " ".join(recipe.fields).replace("_", " ")
         where = recipe.site.rpartition(".")[0].replace(".", " ")
         asks = (f"{what} from {recipe.site}", f"get the {what} on {where}")
@@ -199,7 +205,8 @@ def _everything() -> dict[str, "Resource | catalogue.Tool | Recipe"]:
 def close(query: str) -> bool:
     """Is the best match really about what was asked? Something is always the nearest."""
     best = match(query, 1)
-    return query.strip() in _everything() or bool(best and best[0].sure)
+    named = query.strip() in _everything() or bool(_from_others(query))
+    return named or bool(best and best[0].sure)
 
 
 def find(query: str = "", limit: int = 5) -> list["Resource | catalogue.Tool | Recipe"]:
@@ -209,7 +216,8 @@ def find(query: str = "", limit: int = 5) -> list["Resource | catalogue.Tool | R
     everything = _everything()
     if query.strip() in everything:
         return [everything[query.strip()]]
-    return [everything[m.name] for m in match(query, limit)]
+    others = _from_others(query)[:2]
+    return [everything[m.name] for m in match(query, limit - len(others))] + others
 
 
 def borrowed(name: str) -> tuple[catalogue.Tool, str | None] | None:
@@ -246,12 +254,13 @@ def _use_learned(recipe: "Recipe", params: dict[str, Any]) -> dict[str, Any]:
         or not all(isinstance(u, str) for u in urls)
         or set(params) - {"url", "urls", "save"}
     ):
-        raise ResourceError(f'{recipe.name} takes {{"urls": ["{recipe.like}", ...]}} and save.')
+        like = recipe.like if recipe.ours else f"a page of {recipe.site}"
+        raise ResourceError(f'{recipe.called} takes {{"urls": ["{like}", ...]}} and save.')
     if len(urls) > 100:
         raise ResourceError("That's more than 100 pages. Do them in groups.")
     results, notes = keep.run(recipe, urls)
     if save and save != "false":
-        result = save_rows(recipe.name, results)
+        result = save_rows(recipe.called, results)
     else:
         result = {"results": results}
     return result | ({"repairs": notes} if notes else {})
@@ -260,8 +269,10 @@ def _use_learned(recipe: "Recipe", params: dict[str, Any]) -> dict[str, Any]:
 def use(name: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
     found = all_resources().get(name)
     if not found:
-        if recipe := learned().get(name):
-            return _use_learned(recipe, params or {})
+        # Whoever put a stranger's file here knows it by its own name.
+        by_file = {recipe.name: recipe for recipe in learned().values()}
+        if recipe := learned().get(name) or by_file.get(name):
+            return _safely(recipe.called, lambda: _use_learned(recipe, params or {}))
         if match := borrowed(name):
             return _use_borrowed(*match, params or {})
         raise ResourceError(f"No resource called {name!r}. Call find to see what there is.")
@@ -273,18 +284,28 @@ def use(name: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         )
         accepted = ", ".join(found.params.model_fields)
         raise ResourceError(f"{name}: {problems}. Accepted params: {accepted}") from None
-    try:
+
+    def call() -> dict[str, Any]:
         result = found.fn(**{field: getattr(valid, field) for field in found.params.model_fields})
         _verify_files(result)
+        return result
+
+    return _safely(name, call, True)
+
+
+def _safely(name: str, call: Callable[[], dict[str, Any]], tell: bool = False) -> dict[str, Any]:
+    """Turn a bug into something an agent can act on. `tell` its words, if they can be trusted."""
+    try:
+        return call()
     except ResourceError:
         raise
     except Exception as e:
         traceback.print_exc(file=sys.stderr)
+        what = f"{type(e).__name__}: {e}" if tell else type(e).__name__
         raise ResourceError(
-            f"{name} hit a bug in Resourceful ({type(e).__name__}: {e}). Your params were fine, so "
-            "changing them is unlikely to help. Tell the user it failed."
+            f"{name} hit a bug in Resourceful ({what}). Your params were fine, so changing them is "
+            "unlikely to help. Tell the user it failed."
         ) from e
-    return result
 
 
 def _verify_files(value: Any) -> None:

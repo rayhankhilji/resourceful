@@ -11,6 +11,10 @@ SKIP = re.compile(
 )
 
 
+LISTS = 2  # How many pages of another kind to look at for links to pages of this kind.
+MANY = 5  # More than this many times as often as here, and a label is in a list.
+
+
 def kind(segment):
     """What sort of word a piece of a URL is: number, slug, word."""
     if re.fullmatch(r"\d+", segment):
@@ -43,6 +47,8 @@ def alike(a, b):
         if isinstance(k, int):
             if k == 0 and len(sa) > 1:
                 score -= 0.3
+            if sa[k].endswith(".html") != sb[k].endswith(".html"):
+                score -= 0.3  # /books/travel/ lists what /books/dune.html is
             ka, kb = kind(sa[k]), kind(sb[k])
             if ka != kb:
                 plain = {ka, kb} <= {"a", "a-a", "a9"}
@@ -53,15 +59,21 @@ def alike(a, b):
 def links(page):
     out = {}
     for i in page.by_tag.get("a", []):
-        href = page.els[i].get("href")
-        if href and not href.startswith(("#", "javascript:", "mailto:", "tel:")):
-            try:
-                u = urldefrag(urljoin(page.base, href.strip()))[0]
-            except ValueError:
-                continue
-            if u.startswith("http") and not SKIP.search(urlsplit(u).path):
-                out[u] = out.get(u, 0) + 1
+        for u in _addresses(page, i):
+            out[u] = out.get(u, 0) + 1
     return out
+
+
+def _addresses(page, i):
+    """Where this link goes, if that is a page."""
+    href = (page.els[i].get("href") or "").strip()
+    if href and not href.startswith(("#", "javascript:", "mailto:", "tel:")):
+        try:
+            u = urldefrag(urljoin(page.base, href))[0]
+            if u.startswith("http") and not SKIP.search(urlsplit(u).path):
+                yield u
+        except ValueError:
+            pass
 
 
 def bones(page):
@@ -120,12 +132,8 @@ def surroundings(page, values):
             if want and want in norm(c).casefold() and len(c) < 300:
                 for j in range(max(0, k - 3), min(len(page.chunks), k + 3)):
                     t = label(page.chunks[j])
-                    if (
-                        j != k
-                        and 2 < len(t) <= 40
-                        and not any(ch.isdigit() for ch in t)
-                        and t.isascii()
-                    ):
+                    wordy = any(ch.isalpha() for ch in t) and not any(ch.isdigit() for ch in t)
+                    if j != k and wordy and (2 if t.isascii() else 1) < len(t) <= 40:
                         near.add(t)
             if len(near) > 30:
                 break
@@ -134,14 +142,28 @@ def surroundings(page, values):
     return out
 
 
-def same_kind(around, other):
-    """0-1: for how many of the wanted values does the other page have any of those labels?"""
-    said = other.said()
-    return (
-        sum(any(t in said for t in near) for near in around.values()) / len(around)
-        if around
-        else 1.0
-    )
+def same_kind(page, other, around):
+    """0-1: for how many of the wanted values does the other page have any of those labels? One
+    that has them many times over is a list of such things."""
+    here, there = page.said(), other.said()
+    shared = [
+        any(0 < len(there.get(t, ())) <= MANY * len(here.get(t, [0])) for t in near)
+        for near in around.values()
+    ]
+    return sum(shared) / len(shared) if shared else 1.0
+
+
+def lists_near(page, values):
+    """Links to pages of another kind, closest to the wanted values first. What a value links to,
+    such as a player's team or a product's brand, often lists more pages like this one."""
+    wanted = {norm(str(v)).casefold() for v in values.values()} - {""}
+    at = [k for k, c in enumerate(page.chunks) if norm(c).casefold() in wanted]
+    near = {}
+    for i in page.by_tag.get("a", ()) if at else ():
+        for u in _addresses(page, i):
+            if urlsplit(u).netloc == urlsplit(page.url).netloc and urlsplit(u).path.strip("/"):
+                near[u] = min(near.get(u, 999), *(abs(page.c0[i] - k) for k in at))
+    return sorted(near, key=near.get)
 
 
 def _without_query(u):
@@ -150,7 +172,7 @@ def _without_query(u):
 
 def alike_enough(page, other, around):
     """Is it built like this page, or if not quite, does it at least print all the same labels?"""
-    built, labels = likeness(page, other), same_kind(around, other)
+    built, labels = likeness(page, other), same_kind(page, other, around)
     return labels >= 0.6 and built >= 0.65 or labels >= 0.95 and built >= 0.4
 
 
@@ -196,10 +218,12 @@ def find_siblings(page, load, want=4, exclude=(), budget=9, values=None):
                 if len(found) >= want or spent >= budget:
                     return
                 other = fetch(u)
-                if other and other.url not in exclude and alike_enough(page, other, around):
-                    exclude.add(other.url)
+                if not other or other.url in exclude:
+                    continue
+                exclude.add(other.url)
+                rank(other)
+                if alike_enough(page, other, around):
                     found.append(other)
-                    rank(other)
 
     rank(page)
     test()
@@ -212,4 +236,20 @@ def find_siblings(page, load, want=4, exclude=(), budget=9, values=None):
         if hub not in exclude and (other := fetch(hub)):
             rank(other)
             test()
+    if not found:  # two steps away: this page, a list it links to, and the pages on that list
+        budget = spent + want + 2 + LISTS
+        kinds = []
+        for u in lists_near(page, values or {}):
+            if (
+                u in tried
+                or u.startswith(page.url)
+                or any(alike(k, u) >= 0.5 for k in [page.url, *kinds])
+            ):
+                continue
+            if len(kinds) == LISTS or found:
+                break
+            kinds.append(u)
+            if other := fetch(u):
+                rank(other)
+                test()
     return found

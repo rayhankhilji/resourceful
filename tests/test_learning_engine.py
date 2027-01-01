@@ -2,11 +2,13 @@
 
 import csv
 import json
+from time import monotonic
 
 import pytest
 
+from resourceful.learning import page as learned_page
 from resourceful.learning.page import Page, number, numbers
-from resourceful.learning.program import SURE, read, use, use_rows, valid, valid_rows
+from resourceful.learning.program import SURE, read, rows_of, use, use_rows, valid, valid_rows
 from resourceful.learning.rows import find_rows_again, learn_rows
 from resourceful.learning.siblings import find_siblings
 from resourceful.learning.teach import learn
@@ -81,6 +83,38 @@ def test_a_second_figure_after_the_label_is_doubtful():
     assert unsure(made, player("1.9", "64.2"))[1] == {"war"}
 
 
+def test_the_label_after_an_empty_value_is_not_the_value():
+    made, _ = taught(CARS[0], {"maker": "Volvo", "colour": "Red", "seats": "5"}, *CARS[1:])
+    empty = "<dl><dt>Maker</dt><dd>Lada</dd><dt>Colour</dt><dd></dd><dt>Seats</dt><dd>4</dd></dl>"
+    assert unsure(made, empty)[0] == {"maker": "Lada", "colour": None, "seats": "4"}
+
+
+def test_a_value_is_doubtful_where_its_own_label_is_not_printed():
+    """The sum stands in the same place, but here it is for something else."""
+
+    def house(*lines):
+        return "<h1>House</h1>" + "".join(f"<div><b>{k}</b><p>{v}</p></div>" for k, v in lines)
+
+    def sale(price):
+        return house(("Viewing", "by phone"), ("Asking price", "fixed"), ("Sum", price))
+
+    made, _ = taught(sale("£900"), {"asking_price": "£900"}, *map(sale, ("£750", "£620", "£840")))
+    assert unsure(made, sale("£810")) == ({"asking_price": "£810"}, set())
+    rent = house(("Viewing", "by phone"), ("Monthly rent", "fixed"), ("Sum", "£70"))
+    assert unsure(made, rent)[1] == {"asking_price"}
+
+
+def test_a_label_that_only_this_page_has_is_not_missed_elsewhere():
+    def cafe(name, street):
+        return f"<h1>{name}</h1><h3>{name} address:</h3><p class='street'>{street}</p>"
+
+    made, _ = taught(
+        cafe("Bluebird", "1 High St"), {"address": "1 High St"},
+        cafe("Magpie", "22 Mill Lane"), cafe("Robin", "9 Quay"), cafe("Wren", "4 Hill Rd"),
+    )  # fmt: skip
+    assert unsure(made, cafe("Heron", "7 Lock Way")) == ({"address": "7 Lock Way"}, set())
+
+
 # --- values as the page shows them
 
 
@@ -118,6 +152,31 @@ def test_a_version_is_not_cut_short():
     made, _ = taught(first, {"version": "2.1.0"}, *rest)
     values, _ = unsure(made, "<h1>Tool</h1><p>Version 4.0.0-beta1 out now</p>")
     assert values["version"] != "4.0.0"
+
+
+@pytest.mark.parametrize(
+    ("usual", "odd"),
+    [
+        ("£9.50", "£9.50 £7.00"), ("£9.50", "£9..."), ("340 cm", "340 mm"),
+        ("1,200 users", "8.400 users"), ("1,200 users", "7k users"),
+    ],
+)  # fmt: skip
+def test_a_figure_written_unlike_the_others_is_marked(usual, odd):
+    first, *rest = prices(usual, usual.replace("0", "5"), usual.replace("0", "7"), usual)
+    want = usual if usual[0] == "£" else number(usual)
+    made, _ = taught(first, {"size": want}, *rest)
+    assert unsure(made, rest[0])[1] == set()
+    assert unsure(made, prices(odd)[0])[1] == {"size"}
+
+
+def test_a_number_too_big_to_be_one_is_no_number():
+    assert numbers("9" * 400) == []
+
+
+def test_reading_numbers_takes_no_longer_than_the_text_is_long():
+    began = monotonic()
+    assert len(numbers("1 " * 50_000)) == 50_000
+    assert monotonic() - began < 2
 
 
 # --- tables
@@ -186,6 +245,50 @@ def test_a_column_that_is_gone_is_empty():
     assert [r["gold"] for r in got] == [None] * 4
 
 
+def test_two_columns_with_one_heading_are_told_apart():
+    """One cell across both is the first of them."""
+    head = "<th>Name</th><th colspan='2'>Type</th>"
+    rows = [cells("Ivy", "Grass", "Poison"), cells("Gull", "Water", "Flying")]
+    body = table(
+        head, *rows, cells("Mole", "Ground", "Rock"), "<td>Eel</td><td colspan='2'>Water</td>"
+    )
+    want = [
+        {"name": "Ivy", "first": "Grass", "second": "Poison"},
+        {"name": "Gull", "first": "Water", "second": "Flying"},
+    ]
+    made, _ = learn_rows(page(body), want)
+    got, _ = use_rows(page(body), made)
+    assert got[2] == {"name": "Mole", "first": "Ground", "second": "Rock"}
+    assert got[3] == {"name": "Eel", "first": "Water", "second": None}
+
+
+def test_a_column_that_could_be_another_is_unsure_only_where_they_differ():
+    def league(*rows):
+        return page(table(cells("Team", "Home", "Away", tag="th"), *(cells(*r) for r in rows)))
+
+    body = league(("Ajax", 3, 3), ("Bari", 2, 2), ("Cork", 4, 4), ("Derby", 5, 1))
+    want = [{"team": "Ajax", "goals": "3"}, {"team": "Bari", "goals": "2"}]
+    made, _ = learn_rows(body, want)
+    got, _ = use_rows(body, made)
+    assert [r.get("unsure") for r in got] == [None, None, None, ["goals"]]
+
+
+def test_the_open_one_of_several_tabs_is_read():
+    def tab(kind, names, open_):
+        style = "" if open_ else "style='display: none'"
+        rows = (f"<tr>{cells(name, f'{kind} {k}')}</tr>" for k, name in enumerate(names))
+        return f"<div {style}><table class='top'>{''.join(rows)}</table></div>"
+
+    def tabs(shown):
+        kinds = {"men": ("Al", "Bo", "Cy"), "women": ("Di", "Ed", "Flo")}
+        return page("".join(tab(k, names, k == shown) for k, names in kinds.items()))
+
+    want = [{"name": "Al", "rank": "men 0"}, {"name": "Bo", "rank": "men 1"}]
+    made, _ = learn_rows(tabs("men"), want)
+    assert valid_rows(made["rows"]) is None
+    assert [r["name"] for r in use_rows(tabs("women"), made)[0]] == ["Di", "Ed", "Flo"]
+
+
 # --- lists
 
 
@@ -237,6 +340,17 @@ def test_old_rows_lead_to_the_new_place_of_a_list():
     assert use_rows(new, made)[0] == rows
 
 
+def test_every_other_row_with_a_class_of_its_own_is_read_too():
+    rows = [
+        f"<tr class='{'odd' if k % 2 else 'even'}'>{cells(f'Town {k}', k * 7)}</tr>"
+        for k in range(9)
+    ]
+    body = page(f"<table>{''.join(rows)}</table>")
+    want = [{"town": "Town 1", "size": "7"}, {"town": "Town 3", "size": "21"}]
+    made, _ = learn_rows(body, want)
+    assert len(use_rows(body, made)[0]) == 9
+
+
 # --- doubt
 
 
@@ -274,6 +388,12 @@ def test_two_fields_with_one_value_get_the_label_that_suits_each():
     assert unsure(made, recipe("1 min", "2 min")) == ({"prep": "1 min", "cook": "2 min"}, set())
 
 
+def test_an_open_question_marks_only_where_it_matters():
+    first, second = two_prices("£5", "£5"), two_prices("£6", "£8")
+    made, _ = taught(first, {"price": "£5"}, second, two_prices("£7", "£9"), two_prices("£2", "£3"))
+    assert unsure(made, two_prices("£4", "£4")) == ({"price": "£4"}, set())
+
+
 # --- other pages of the same kind
 
 
@@ -301,6 +421,41 @@ def test_pages_of_another_kind_are_no_siblings():
     )
     assert found
     assert all("-a" in p.url for p in found)
+
+
+def test_it_goes_by_way_of_a_list_when_nothing_closer_is_found():
+    def player(k):
+        return (
+            f"<h1>Player {k}</h1><p>Team</p><a href='/team?id=7'>Reds</a>{facts(('Age', 20 + k))}"
+        )
+
+    def load(url):
+        kind, _, k = url.removeprefix("https://shop.test/").partition("?id=")
+        if kind == "team":
+            return page("".join(f"<a href='/player?id={n}'>{n}</a>" for n in range(1, 9)), url)
+        if kind == "player":
+            return page(player(int(k)), url)
+        raise ResourceError("404")
+
+    url = "https://shop.test/player?id=3"
+    found = find_siblings(load(url), load, values={"team": "Reds", "age": "23"})
+    assert len(found) == 4
+
+
+def test_a_list_of_such_things_is_no_sibling():
+    def item(k):
+        return f"<h1>Set {k}</h1>{facts(('Pieces', k * 10), ('Year', 2000 + k))}"
+
+    def load(url):
+        name = url.rpartition("/")[2]
+        links = "".join(f"<a href='/set/a-{k}'>{k}</a>" for k in range(1, 7))
+        many = "".join(map(item, range(1, 20)))
+        return page((many if name == "a-list" else item(int(name[2:]))) + links, url)
+
+    first = page(item(1) + "<a href='/set/a-list'>more</a>", "https://shop.test/set/a-1")
+    found = find_siblings(first, load, values={"pieces": "10", "year": "2001"})
+    assert len(found) == 4
+    assert "https://shop.test/set/a-list" not in [p.url for p in found]
 
 
 # --- what the tool says
@@ -361,6 +516,30 @@ def test_a_spreadsheet_keeps_every_field_and_runs_no_formula(tmp_path, monkeypat
     assert (second["name"], second["unsure"]) == ("-5.20", "name, rows")
 
 
+def test_a_question_shows_the_text_and_allows_for_none():
+    pages = [two_prices("£5", "£5"), two_prices("£6", "£8"), two_prices("£7", "£9")]
+    got = _learn(Site(pages), "https://shop.test/car/0", {"price": "£5"}, [], "auto")
+    asked = got["unsure"][0]
+    assert "£" in asked
+    assert "none of these" in asked
+    assert "leaving out what it lacks" in asked
+
+
+def test_an_empty_value_is_refused_before_any_visit():
+    with pytest.raises(ResourceError, match="'price' is empty"):
+        call("learn_site", {"url": "https://shop.test/1", "want": {"name": "Cup", "price": ""}})
+
+
+def test_it_says_when_it_reads_only_the_first_of_several_lists():
+    def team(k):
+        return table(*(cells(f"{k}{n}", n) for n in range(3)))
+
+    lists = "".join(map(team, "ABC"))
+    want = [{"name": "A0", "place": "0"}, {"name": "A1", "place": "1"}]
+    got = _learn(Site([lists]), "https://shop.test/car/0", want, [], "auto")
+    assert "3 lists" in got["unsure"][-1]
+
+
 # --- a recipe from a stranger
 
 
@@ -409,3 +588,108 @@ def test_a_field_from_before_witnesses_still_reads():
     old = {"programs": [{"do": {"at": [{"tag": "h1"}]}, "kind": "tag", "w": 1.0, "miss": 0.5}]}
     assert valid(old) is None
     assert read(page("<h1>Hi</h1>"), old) == ("Hi", 1.0)
+
+
+@pytest.mark.parametrize("do", [
+    {"at": [{"up": 2}]}, {"at": [{"sib": 1}]}, {"at": [{"follow": "p"}]}, {"at": [{"col": "x"}]},
+    {"at": [{"tag": "h1"}], "take": "@class", "cut": {"number": -1}}, {"at": [], "take": "own3"},
+])  # fmt: skip
+def test_odd_steps_find_nothing_and_never_crash(do):
+    field = {"programs": [{"do": do, "kind": "tag", "w": 1.0, "miss": 0.5}]}
+    assert valid(field) is None
+    assert read(page("<h1>Hi</h1>"), field)[0] is None
+    rows = {"rows": {"json": "#data", "at": ["all"]}, "fields": {"name": field}}
+    data = '<script type="application/json" id="data">{"all": [{"name": "x"}, 3]}</script>'
+    assert use_rows(page(data), rows)[0] == []
+
+
+def test_a_recipe_that_takes_forever_is_stopped(monkeypatch):
+    monkeypatch.setattr(learned_page, "LONGEST", 0.2)
+    steps = [{"class": "c"}, *[{"follow": "p"}] * 24]
+    field = {"programs": [{"do": {"at": steps}, "kind": "class", "w": 1.0, "miss": 0.5}] * 8}
+    body = page("<div class=r>" * 20 + "<p class=c>a</p>" * 20_000 + "</div>" * 20)
+    with pytest.raises(ResourceError, match="more than"):
+        use_rows(body, {"rows": {"each": {"class": "r"}}, "fields": {"name": field}})
+
+
+def test_records_of_several_rows_are_cut_up_quickly():
+    body = page("<table>" + "<tr class='a'><td>x</td></tr>" * 16_000 + "</table>")
+    began = monotonic()
+    assert 1000 < len(rows_of(body, {"each": {"tag": "tr", "class": "a"}, "run": True})) < 16_000
+    assert monotonic() - began < 3
+
+
+# --- found by the last exam, on websites nobody had used
+
+
+def product(name, price, *boxes):
+    """A shop that prints the currency outside the price, and other products' prices whole."""
+    return (
+        f'<h1>{name}</h1><p class="now">£<span itemprop="price">{price}</span></p>'
+        f'<div id="basket"><p>Total</p><b class="sum">£<i>{price}</i></b></div><aside>'
+        + "".join(
+            f'<div class="seen"><h3>Seen {n}</h3><b class="was">£{b}</b></div>'
+            for n, b in enumerate(boxes)
+        )
+        + "</aside>"
+    )
+
+
+def test_a_price_without_its_sign_is_not_taken_from_another_product():
+    others = [product("Tap", "24.50", "17.99", "3.10"), product("Sink", "88.00", "24.50", "17.99")]
+    made, _ = taught(product("Bath", "17.99", "17.99", "5.00"), {"price": "£17.99"}, *others)
+    value, sure = read(page(product("Plug", "7.34", "9.91", "24.50")), made["fields"]["price"])
+    assert value in ("7.34", "£7.34") or sure < SURE
+
+
+def test_text_that_looks_like_a_code_stays_as_printed():
+    code = lambda n: facts(("Name", f"Sign {n}"), ("HTML", f"&amp;#x{n};"))
+    made, _ = taught(code(2603), {"html": "&#x2603;"}, code(2604), code(2605))
+    assert use(page(code(2606)), made)[0]["html"] == "&#x2606;"
+
+
+def test_half_an_emoji_is_dropped():
+    assert learned_page.clean("SKU-\ud83d") == "SKU-"
+
+
+def test_rows_of_the_table_beside_it_are_left_out():
+    row = lambda *cells: "<tr class=r>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>"
+    table = lambda heads, *rows: (
+        "<table><tr>"
+        + "".join(f"<th>{h}</th>" for h in heads)
+        + "</tr>"
+        + "".join(rows)
+        + "</table>"
+    )
+    shares = table(
+        ("Name", "Last", "Volume"),
+        *(row(f"Firm {c}", f"1{i}.5", 900 + i) for i, c in enumerate("ABCDE")),
+    )
+    body = page(table(("Index", "Level"), row("Oil", "80.1"), row("Gold", "99.2")) + shares)
+    want = [{"name": "Firm A", "last": "10.5"}, {"name": "Firm B", "last": "11.5"}]
+    made, _ = learn_rows(body, want)
+    assert [r["name"] for r in use_rows(body, made)[0]] == [f"Firm {c}" for c in "ABCDE"]
+
+
+class Loader:
+    """Hands out one page as sent and another as drawn."""
+
+    def __init__(self, sent, drawn):
+        self.pages = {"page": sent, "browser": drawn}
+
+    def page(self, url, way="page", *_):
+        return self.pages[way]
+
+
+def test_a_list_that_only_a_browser_draws_is_tried_there():
+    drawn = page(
+        "<ul>"
+        + "".join(f"<li><b>Name {c}</b> <i>{i}0 kg</i></li>" for i, c in enumerate("ABCD", 1))
+        + "</ul>"
+    )
+    sent = page("<p>Name A</p><div><p>10 kg</p></div><section>Name B</section><h2>20 kg</h2>")
+    want = [{"name": "Name A", "weight": "10 kg"}, {"name": "Name B", "weight": "20 kg"}]
+    made = _learn(Loader(sent, drawn), drawn.url, want, [], "auto")
+    assert made["made"]["way"] == "browser"
+    with pytest.raises(ResourceError):
+        _learn(Loader(sent, sent), drawn.url, want, [], "auto")

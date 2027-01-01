@@ -3,6 +3,7 @@
 import asyncio
 import csv
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partialmethod
 from http.server import ThreadingHTTPServer
@@ -114,7 +115,7 @@ def saved(tool) -> dict:
 def age(tool, days=30) -> None:
     """As if it was last tested this long ago."""
     then = (datetime.now(UTC) - timedelta(days=days)).isoformat(timespec="seconds")
-    file_of(tool).write_text(json.dumps(saved(tool) | {"proven": then}), "utf-8")
+    recipe.save(replace(recipe.all_recipes()[tool], proven=then))
 
 
 BASIC = {"name": "Blue Teapot", "price": "£24.50", "maker": "Ann Marsh"}
@@ -463,8 +464,9 @@ def moving(shop):
 def test_a_page_that_sends_it_to_another_site_is_refused(moving):
     tool = teach(moving, BASIC)["tool"]
     moving.moved["/item/apron"] = moving.url.replace("127.0.0.1", "localhost") + "/item/kettle"
-    with pytest.raises(ResourceError, match="another site, localhost"):
+    with pytest.raises(ResourceError, match="to another site") as refused:
         read(moving, tool, "/item/apron")
+    assert "localhost" not in str(refused.value)
 
 
 def test_robots_txt_is_obeyed(shop, capsys):

@@ -5,8 +5,30 @@ from itertools import pairwise
 from weakref import WeakKeyDictionary
 
 from .page import clean
-from .program import classes, locate, rows_of, same, use_rows
-from .teach import _steps_down, anchors, generalize, generated, json_programs, learn_field, targets
+from .program import (
+    DOUBTFUL,
+    _record,
+    built_alike,
+    classes,
+    find,
+    locate,
+    rows_of,
+    same,
+    use_rows,
+)
+from .teach import (
+    UNSETTLED,
+    _steps_down,
+    anchors,
+    generalize,
+    generated,
+    json_programs,
+    keep_apart,
+    learn_field,
+    sayings,
+    settle,
+    targets,
+)
 
 _WHERE = WeakKeyDictionary()  # {page: {value: elements}}, as every step asks again
 
@@ -20,8 +42,8 @@ def _where(page, v):
 
 
 def on_page(page, v):
-    """Is the value anywhere a list could be read from?"""
-    return bool(_where(page, v) or json_programs(page, v))
+    """Is the value anywhere it could be read from?"""
+    return bool(_where(page, v) or json_programs(page, v) or sayings(page, v))
 
 
 def _up(page, i):
@@ -129,7 +151,7 @@ def row_specs(page, g):
     if not holders:
         body = page.by_tag.get("body", [0])[0]
         steps, c = _steps_down(page, body, common)
-        holders.append((steps, 3 + c))
+        holders.append(([{"child": "body"}, *steps], 3 + c))
     if not run:
         for steps, c in sorted(holders, key=lambda h: h[1])[:4]:
             out.append(({"in": steps, "each": {"tag": tag}, "direct": True}, 1.0 + c))
@@ -152,7 +174,9 @@ def learn_rows(page, rows, more=()):
             continue
         recipe = {"rows": dict(spec), "fields": fields}
         out, _ = use_rows(page, recipe)
+        left = _left_out(page, spec, fields)
         score = _score(page, spec, out, len(rows[0]), fields) - 0.25 * cost
+        score -= 3 * left / (len(out) + left) if left else 0
         if best is None or score > best[0]:
             best = (score, recipe, report)
     if not best:
@@ -160,7 +184,43 @@ def learn_rows(page, rows, more=()):
     _, recipe, report = best
     _name_table(recipe)
     _find_needed(page, recipe)
+    ours, *others = lists_alike(page, recipe["rows"]) or [None]
+    if any(map(page.hidden, others)) and not page.hidden(ours):
+        recipe["rows"]["shown"] = True  # each tab has such a list, and the open one is wanted
     return recipe, report
+
+
+def _left_out(page, spec, fields):
+    """How many neighbours of the records read just like them, but aren't taken for records?
+
+    Every other row of a striped table has a class of its own, which both examples may share.
+    """
+    if "json" in spec or spec.get("run"):
+        return 0
+    hits = rows_of(page, spec)
+    tags = {page.tag[i] for i in hits}
+    near = {k for p in {page.parent[i] for i in hits} for k in page.children(p)}.difference(hits)
+    near = [k for k in near if page.tag[k] in tags and page.grid(k) != {}]
+    reads = ([a.sure >= DOUBTFUL for a in _record(page, fields, k).values()] for k in near[:400])
+    return sum(sum(sure) >= 0.6 * len(fields) for sure in reads)
+
+
+def _rivals(name, field, examples, rest):
+    """Other columns that say the same in every example, and something else in another row."""
+    mine = (field["programs"][0]["do"].get("at") or [{}])[0]
+    mine = mine.get("col") if isinstance(mine, dict) else None
+    if not mine or mine == name.replace("_", " ").casefold():
+        return []
+
+    def cells(page, scope):
+        return {h: page.text(c) for h, c in (page.grid(scope) or {}).items()}
+
+    agree = [{h for h, t in cells(p, s).items() if same(t, v)} for p, v, s in examples]
+    others = [cells(p, s) for p, s in rest]
+    return [
+        {"at": [{"col": h}]} for h in sorted(set.intersection(*agree) - {mine})
+        if any(h in row and mine in row and not same(row[h], row[mine]) for row in others)
+    ]  # fmt: skip
 
 
 def _figure(v):
@@ -240,8 +300,14 @@ def _learn_fields(page, spec, examples, figures):
             twins = [k for k in others if all(r.get(k) == r.get(name) for _, r, _ in examples)]
             if twins:
                 field["twins"] = twins
+            settle(field, got["doubt"])
+            if not got["doubt"] and (
+                rivals := _rivals(name, field, shown, [(page, s) for s in rest[:200]])
+            ):
+                field |= {"most": UNSETTLED, "rivals": rivals[:3]}
             fields[name] = field
             report[name] = got["proof"] | {"doubt": got["doubt"] and got["doubt"]["options"]}
+    keep_apart(fields)
     return fields, report
 
 
@@ -300,8 +366,15 @@ def _name_table(recipe):
     """A table whose columns are all read by heading can be known by those headings as well."""
     firsts = [f["programs"][0]["do"].get("at") or [{}] for f in recipe["fields"].values()]
     heads = [next((s["col"] for s in at if "col" in s), None) for at in firsts if at]
-    if "json" not in recipe["rows"] and len(heads) == len(firsts) > 1 and all(heads):
-        recipe["rows"]["heads"] = sorted(set(heads))
+    if "json" not in recipe["rows"] and sum(map(bool, heads)) > 1:
+        recipe["rows"]["heads"] = sorted({h for h in heads if h})
+
+
+def lists_alike(page, spec):
+    """If this reads the first of several lists that are built alike, all of them."""
+    alike = built_alike(page, spec.get("in"))
+    alike = [i for i in alike if len(find(page, spec["each"], i)) > 1]
+    return alike if alike[:1] == [locate(page, spec.get("in", []))] else []
 
 
 def _find_needed(page, recipe):

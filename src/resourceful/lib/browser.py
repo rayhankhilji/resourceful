@@ -27,8 +27,11 @@ CHALLENGE = re.compile(
 )
 
 
+ABSENT = re.compile(r"executable doesn't exist|is not found at", re.IGNORECASE)
+
+
 class NoBrowser(ResourceError):
-    """There is no browser here and none could be installed."""
+    """There is no browser here that starts, and none could be installed."""
 
 
 def _installed() -> Iterator[dict[str, str]]:
@@ -58,23 +61,42 @@ def _proxy() -> dict[str, dict[str, str]]:
     return {"proxy": proxy}
 
 
+def _start(driver: Playwright, failed: list[str], **options) -> Browser | None:
+    """With its own walls around each page if they can stand here. As root on Linux they can't."""
+    for walls in (True, False):
+        try:
+            return driver.chromium.launch(chromium_sandbox=walls, **options, **_proxy())
+        except playwright.Error as e:
+            if ABSENT.search(e.message):
+                break
+            failed.append(e.message)
+    return None
+
+
 def _launch(driver: Playwright) -> Browser:
-    proxy = _proxy()
+    failed: list[str] = []
     for options in _installed():
-        try:
-            return driver.chromium.launch(**options, **proxy)
-        except playwright.Error:
-            continue
-    if not os.environ.get("RESOURCEFUL_BROWSER"):
+        if browser := _start(driver, failed, **options):
+            return browser
+    managed = os.environ.get("RESOURCEFUL_BROWSER") or os.environ.get(
+        "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD"
+    )
+    # One that is here but won't start has a reason, and another copy would meet the same one.
+    if not failed and not managed:
         install()
-        try:
-            return driver.chromium.launch(**proxy)
-        except playwright.Error:
-            pass
+        if browser := _start(driver, failed):
+            return browser
+    if failed:
+        lines = [line.strip() for line in failed[-1].splitlines() if line.strip()]
+        why = next((x for x in lines if "error" in x.lower() and "launch" not in x), lines[0])
+        raise NoBrowser(
+            f"This needs a browser. There is one here, but it doesn't start: {why[:300]} On Linux, "
+            "missing system libraries can cause this: `npx playwright install-deps chromium` adds "
+            "them."
+        )
     raise NoBrowser(
-        "This needs a browser and none would start. Install Chrome, or set RESOURCEFUL_BROWSER to "
-        "the path of a Chromium-based browser. On Linux, missing system libraries can also cause "
-        "this: `npx playwright install-deps chromium` adds them."
+        "This needs a browser and there is none here. Install Chrome, or set RESOURCEFUL_BROWSER to "
+        "the path of a Chromium-based browser."
     )
 
 
@@ -96,6 +118,12 @@ def new_page(width: int = 1280, height: int = 800, **context) -> Iterator[Page]:
             browser.close()
 
 
+def reason(error: Exception) -> str:
+    """The browser's own code for what went wrong. Its full message may quote the page."""
+    code = re.search(r"\bERR_[A-Z_]+|\bTimeout\b", str(error))
+    return code.group() if code else "the browser gave up"
+
+
 def visit(page: Page, url: str, scroll: bool = False) -> None:
     """Open a URL and wait for it to settle. `scroll` wakes up lazily loaded content."""
     try:
@@ -109,7 +137,7 @@ def visit(page: Page, url: str, scroll: bool = False) -> None:
             raise network_policy(urlsplit(url).hostname or url) from None
         if "ERR_HTTP_RESPONSE_CODE_FAILURE" in e.message:
             raise ResourceError(f"{url} answered with an error and an empty page") from None
-        raise ResourceError(f"Could not load {url}: {e.message.splitlines()[0]}") from None
+        raise ResourceError(f"Could not load {url}: {reason(e)}") from None
     status = response.status if response else 200
     settle(page)
     if status in REFUSALS or CHALLENGE.match(page.title()):
@@ -117,15 +145,17 @@ def visit(page: Page, url: str, scroll: bool = False) -> None:
     if status >= 400:
         raise ResourceError(f"{url} answered with HTTP {status}")
     if scroll:
-        page.evaluate(
-            """async () => {
-                for (let i = 0; i < 25 && scrollY + innerHeight < document.body.scrollHeight; i++) {
-                    scrollBy(0, innerHeight);
-                    await new Promise(done => setTimeout(done, 120));
-                }
-                scrollTo(0, 0);
-            }"""
-        )
+        for _ in range(25):  # The waiting is done out here, where no page can stop the clock.
+            if not page.evaluate(
+                """() => {
+                    const more = scrollY + innerHeight < document.body.scrollHeight;
+                    if (more) scrollBy(0, innerHeight);
+                    return more;
+                }"""
+            ):
+                break
+            page.wait_for_timeout(120)
+        page.evaluate("() => { scrollTo(0, 0); }")
         settle(page)
 
 

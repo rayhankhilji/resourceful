@@ -9,6 +9,7 @@ import selectors
 import socket
 import socketserver
 import ssl
+import tempfile
 import threading
 import time
 import zlib
@@ -113,7 +114,7 @@ def _fetch_once(
     until = time.monotonic() + seconds
     with http.stream("GET", url, **kwargs) as response:
         response.raise_for_status()
-        body = _unpacked(response, max_bytes, until)
+        body = _unpacked(response, url, max_bytes, until)
     # Passed on as raw bytes, because a header may hold characters that can't be encoded again.
     gone = (b"content-encoding", b"content-length")
     headers = [(k, v) for k, v in response.headers.raw if k.lower() not in gone]
@@ -122,11 +123,15 @@ def _fetch_once(
     )
 
 
-def _unpacked(response: httpx.Response, max_bytes: int, until: float) -> bytes:
-    """The body, never holding more than max_bytes: a few kilobytes can unpack to gigabytes."""
+def _unpacked(response: httpx.Response, url: str, max_bytes: int, until: float) -> bytes:
+    """The body, never holding more than max_bytes: a few kilobytes can unpack to gigabytes.
+
+    The site chose its headers and where `url` led to, so no error repeats those.
+    """
     packing = response.headers.get("content-encoding", "identity").strip().lower()
     if packing not in ("identity", "", "gzip", "x-gzip", "deflate"):
-        raise ResourceError(f"{response.url} packs its answer in a way this can't read: {packing}")
+        known = f": {packing}" if packing in ("br", "zstd", "compress") else ""
+        raise ResourceError(f"{url} packs its answer in a way this can't read{known}")
     unpack = zlib.decompressobj(47) if packing not in ("identity", "") else None
     body = bytearray()
     for chunk in response.stream:  # As sent, not unpacked yet.
@@ -136,7 +141,7 @@ def _unpacked(response: httpx.Response, max_bytes: int, until: float) -> bytes:
         except zlib.error as e:
             raise httpx.DecodingError(str(e), request=response.request) from None
         if len(body) > max_bytes:
-            raise ResourceError(f"{response.url} is larger than {max_bytes // 1_000_000} MB")
+            raise ResourceError(f"{url} is larger than {max_bytes // 1_000_000} MB")
         if time.monotonic() > until:
             raise TimeoutError
     return bytes(body)
@@ -152,8 +157,32 @@ def fetch_page(http: httpx.Client, url: str, attempts: int = 3, **kwargs) -> htt
                 f"{url} refused the request (HTTP {code}). Retrying won't help."
             ) from None
         raise ResourceError(f"{url} answered with HTTP {code}") from None
-    except httpx.HTTPError as e:
-        raise ResourceError(f"Could not load {url}: {type(e).__name__} {e}".strip()) from None
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        # Until there is a connection the words are this machine's own, and then they may be the site's.
+        why = f"{type(e).__name__} {e}" if isinstance(e, httpx.ConnectError) else type(e).__name__
+        raise ResourceError(f"Could not load {url}: {why}".strip()) from None
+
+
+def write(file: Path, data: bytes, over: bool = True) -> None:
+    """All of it or nothing, for the user's eyes only, and never through a link left in its place.
+
+    Runs at the same moment don't get in each other's way, and `over` says whether the last one wins.
+    """
+    file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    handle, new = tempfile.mkstemp(dir=file.parent, prefix=".new-")
+    try:
+        with open(handle, "wb") as out:
+            out.write(data)
+        if not over:
+            try:
+                return os.link(new, file)
+            except FileExistsError:
+                return None
+            except OSError:
+                pass  # Some disks have no links, and then the last one wins after all.
+        os.replace(new, file)
+    finally:
+        Path(new).unlink(missing_ok=True)
 
 
 def slug(text: str, limit: int = 60) -> str:
@@ -239,12 +268,13 @@ def _refuse_inside(host: str) -> None:
             raise ResourceError(f"{host[:80]!r} isn't the name of a website.") from None
         public = "." in host and host.rpartition(".")[2] not in INSIDE
     if not public and not LOCAL_TOO:
-        raise _inside(host)
+        raise _inside()
 
 
-def _inside(host: str) -> ResourceError:
+def _inside() -> ResourceError:
     return ResourceError(
-        f"{host} is on this machine or a private network. Learned tools only read public websites."
+        "That address is on this machine or a private network. Learned tools only read public "
+        "websites."
     )
 
 
@@ -259,7 +289,9 @@ def is_public(address: str) -> bool:
             return is_public(str(inner))
     if ip in STAND_IN:
         return True
-    return ip.is_global and not (ip.is_multicast or ip.is_reserved or ip == AZURE)
+    return ip.is_global and not (
+        ip.is_multicast or ip.is_reserved or ip == AZURE or getattr(ip, "is_site_local", False)
+    )
 
 
 class Reach:
@@ -285,7 +317,7 @@ class Reach:
                 raise httpx.ConnectError(f"no address found for {host}")
             self._known[host] = places
         if not LOCAL_TOO and not all(map(is_public, places)):
-            raise _inside(host)
+            raise _inside()
         return (proxy if not proxy or "://" in proxy else f"http://{proxy}"), places
 
     def _look_up(self, host: str, seconds: float) -> list[str]:

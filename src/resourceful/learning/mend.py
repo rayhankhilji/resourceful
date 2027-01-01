@@ -18,6 +18,7 @@ from .program import (
     Answer,
     _witnessed,
     answer,
+    around,
     classes,
     rows_of,
     run,
@@ -42,6 +43,8 @@ ELSEWHERE = "it still reads something, but its old answers are now somewhere els
 GUESS = "found only because this number changed in step with the old one, which is a guess"
 RIVAL = "another number on the page changed in step with this one, so this may be a former price"
 CROSSED = "the number it reads is now crossed out or labelled as a former one"
+QUOTED = "its old answer is only in a review, or in data that the page itself doesn't show"
+RESCALED = "the numbers are exactly ten, a hundred or a thousand times what they were"
 RESIGNED = "it is the same number, but now with another sign, such as another currency"
 RELABELLED = "its old label is still there and says something else"
 PATCHY = "it gives other answers than before on some of the remembered pages"
@@ -160,6 +163,8 @@ def mend(name: str, ways: list[dict[str, Any]], marks: list[Mark]) -> Verdict:
             else Verdict("unsure", ways, CROSSED)
         )
     weak = [m for m in marks if m.weak]
+    if _rescaled(marks):
+        return Verdict("unsure", ways, RESCALED)
     in_step = steady([(m.old, m.now.value) for m in marks])
     if in_step and not _most(m.right for m in marks):
         return Verdict("fine", ways)
@@ -191,7 +196,9 @@ def _repaired(
     field, failed = _found_again(name, ways, weak)
     if field:
         why = _suspect(name, ways, field, weak)
-        if why in (CROSSED, RELABELLED) and (rival := _moving(_triples(weak), changed=True)):
+        if why in (CROSSED, RELABELLED, QUOTED) and (
+            rival := _moving(_triples(weak), changed=True)
+        ):
             return Verdict("mended", [rival, *ways][:MOST_WAYS], GUESS)
         mix = _best_mix(name, ways, field | ({"most": DOUBTFUL} if why else {}), marks)
         if mix:
@@ -265,8 +272,13 @@ def _suspect(
     Why this may be one of those, or nothing."""
     now = [answer(m.page, field) for m in marks]
     told = [m for m in marks if m.now.value is not None and not m.right]
-    if _most(_crossed(m.page, a.place, field) for m, a in zip(marks, now)):
+    # "Regular price" and "excl. VAT" are fine where they always were, but not as something new.
+    always = QUIETER.search(json.dumps([name, ways, [m.old for m in marks]]))
+    words = FORMER if always else QUIETER
+    if _most(_crossed(m.page, a.place, field, words) for m, a in zip(marks, now)):
         return CROSSED
+    if _most(_quoted(m.page, a.place, m.old) for m, a in zip(marks, now)):
+        return QUOTED
     if 2 * len(told) > len(marks) and any(map(_labels, ways)) and not _own_label(name, ways, field):
         return RELABELLED
     if _most(_resigned(m.page, a.place, m.old) for m, a in zip(marks, now)):
@@ -276,6 +288,18 @@ def _suspect(
     worded = not all(_big(m.old) for m in marks)
     other = [a for m, a in zip(marks, now) if a.value and not _agrees(m.page, a.value, m.old)]
     return PATCHY if worded and 5 * len(other) >= len(marks) else ""
+
+
+def _quoted(page: Any, place: Any, old: str) -> bool:
+    """Is a price only in what a visitor wrote, or in old data beside a page with other prices?"""
+    sign = set(signs(old))
+    if not sign or not _big(old):
+        return False
+    if isinstance(place, int):
+        i = page.owner[place]
+        return bool(REVIEW.search(" ".join([*classes(page, i), *around(page, i)])))
+    shown = [c for c in page.chunks if len(c) <= 14 and _big(c) and sign & set(signs(c))]
+    return bool(shown) and not any(same(norm(c), old) for c in shown)
 
 
 def _resigned(page: Any, place: Any, old: str) -> bool:
@@ -335,6 +359,14 @@ def steady(pairs: list[tuple[str, str | None]]) -> bool:
     return scale > math.log(3) and spread < min(0.15 * scale, 0.4)
 
 
+def _rescaled(marks: list[Mark]) -> bool:
+    """Another unit, or a dot for thousands that is now read as a decimal point."""
+    both = [(a, b) for m in marks if (a := _big(m.old)) and (b := _big(m.now.value or ""))]
+    steps = [abs(math.log10(b / a)) for a, b in both if a != b]
+    exact = sum(s > 0.9 and abs(s - round(s)) < 1e-9 for s in steps)
+    return exact >= 2 and 2 * exact > len(steps)
+
+
 def _scale(values: list[float]) -> float:
     """How far apart they are. Numbers that are all alike can't show that two things go together."""
     return math.log(max(values) / min(values))
@@ -350,10 +382,11 @@ def _moving(facts: list[tuple[Any, str, Any]], changed: bool = False) -> dict[st
     """Stars, prices and downloads change. But if old was 900, 40k, 3k and one spot now reads 1k,
     52k, 4k, that may be it. facts: [(page, old value, record)].
 
-    `changed` passes over the places that still give the old numbers.
+    `changed` passes over the places that still give the old numbers. It only casts doubt, which takes
+    less than finding an answer.
     """
     old = [(p, n, scope) for p, v, scope in facts if (n := _big(v))]
-    if len(old) < 3 or _scale([n for _, n, _ in old]) < math.log(3):
+    if len(old) < 3 or _scale([n for _, n, _ in old]) < math.log(1.2 if changed else 3):
         return None
     base, was, record = max(old, key=lambda o: o[1])
     best = None
@@ -401,38 +434,44 @@ def _leaves(data: Any, depth: int = 0) -> list[Any]:
     return [leaf for x in inside for leaf in _leaves(x, depth + 1)]
 
 
-FORMER = re.compile(
-    r"\b(was|old|before|former|formerly|previous|previously|history|rrp|msrp|list price|statt|uvp|"
-    r"avant|antes|strike|struck|strikethrough|crossed)\b",
+_FORMER = (
+    "was|old|before|former|formerly|previous|previously|history|rrp|msrp|list price|compare at|statt|"
+    "uvp|avant|antes|strike|struck|strikethrough|crossed"
+)
+FORMER = re.compile(rf"\b({_FORMER})\b", re.IGNORECASE)
+# Also what stands by a price that isn't the one to pay, though many shops always say it.
+QUIETER = re.compile(
+    rf"\b({_FORMER}|regular price|excl|excluding|exkl|zzgl|ex vat|ex tax|hors taxes?)\b",
     re.IGNORECASE,
 )
+REVIEW = re.compile(r"review|comment|testimonial", re.IGNORECASE)
 
 
-def _former(words: str) -> bool:
+def _former(words: str, which: re.Pattern[str] = FORMER) -> bool:
     """Is this a name for what something used to cost? wasPrice and old-price are."""
-    return bool(FORMER.search(re.sub(r"(?<=[a-z])(?=[A-Z])|[-_]", " ", words)))
+    return bool(which.search(re.sub(r"(?<=[a-z])(?=[A-Z])|[-_]", " ", words)))
 
 
-def _crossed(page: Any, place: Any, way: dict[str, Any]) -> bool:
+def _crossed(page: Any, place: Any, way: dict[str, Any], words: re.Pattern[str] = FORMER) -> bool:
     """Is the number at this place shown as a former one?"""
     if kept := re.fullmatch(r"(@[a-z-]+?)(\d+)", str(place)):
-        return _former(f"{kept[1]} {page.els[int(kept[2])].get(kept[1][1:])}"[:60])
+        return _former(f"{kept[1]} {page.els[int(kept[2])].get(kept[1][1:])}"[:60], words)
     if not isinstance(place, int):  # data has only its names to go by
         do = way["programs"][0]["do"]
-        return "json" in do and _former(" ".join(s for s in do["at"] if isinstance(s, str)))
+        return "json" in do and _former(" ".join(s for s in do["at"] if isinstance(s, str)), words)
     if not any(c.isdigit() for c in page.chunks[place]):
         return False
     own, before = (norm(c) for c in (page.chunks[place], page.chunks[max(0, place - 1)]))
     # "Was £20" before "£15" says nothing about the £15, but "Was" on its own does
-    if len(own) <= 40 and _former(own):
+    if len(own) <= 40 and _former(own, words):
         return True
-    if len(before) <= 40 and not numbers(before) and _former(before):
+    if len(before) <= 40 and not numbers(before) and _former(before, words):
         return True
     i = page.owner[place]
     for _ in range(4):
         if i < 0 or page.tag[i] in ("body", "tr", "li", "article", "section"):
             return False
-        if page.tag[i] in ("s", "del", "strike") or _former(" ".join(classes(page, i))):
+        if page.tag[i] in ("s", "del", "strike") or _former(" ".join(classes(page, i)), words):
             return True
         i = page.parent[i]
     return False

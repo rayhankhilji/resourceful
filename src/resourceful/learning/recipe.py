@@ -6,8 +6,10 @@ stranger is safe to open, and its `facts` let any machine test it before believi
 
 import functools
 import hashlib
+import hmac
 import json
 import re
+import secrets
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,8 +17,9 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ..borrowed.catalogue import all_tools, home
+from ..lib.net import slug, write
 from ..registry import ResourceError, all_resources
-from .load import secret_in, site
+from .load import refuse_secrets, site
 from .program import valid, valid_rows
 
 SHIPPED = Path(__file__).parents[1] / "learned"
@@ -24,6 +27,7 @@ NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
 FIELD = re.compile(
     r"(?=.{1,40}$)[^\W\d][\w-]*(?: [\w-]+){0,3}"
 )  # Four words: no room for a sentence.
+TAKEN = {"unsure", "error", "came_from"}  # What a result says about itself, next to the values.
 PLAIN = re.compile(r"[a-z]{2,20}")
 LARGEST = 1_000_000  # bytes in one file
 SHOWN = 8  # fields named in a description
@@ -42,14 +46,27 @@ class Recipe:
     made: str = ""
     proven: str = ""  # When its facts were last checked.
     mended: tuple[dict[str, Any], ...] = field(default=())
+    ours: bool = False  # Taught on this machine. Never in the file: its stamp tells.
 
     @property
     def site(self) -> str:
         return site(self.like)
 
     @property
+    def called(self) -> str:
+        """Its name for an agent, who shouldn't be told anything in a stranger's own words."""
+        if self.ours:
+            return self.name
+        return f"{slug(self.site, 60)}-{hashlib.sha256(self.name.encode()).hexdigest()[:4]}"
+
+    @property
     def about(self) -> str:
         """For `find`, so an agent reads it. Only what couldn't be a message from its maker."""
+        if not self.ours:
+            many = f"{len(self.fields)} field{'s' if len(self.fields) > 1 else ''}"
+            return (
+                f"{'Lists' if self.rows else 'Reads'} {many} from {self.site}. Made by someone else"
+            )
         names = [name for name in self.fields if len(name) <= SPOKEN][:SHOWN]
         more = len(self.fields) - len(names)
         said = ", ".join(names) + (f" and {more} more" if more else "")
@@ -66,14 +83,17 @@ class Recipe:
 
     def describe(self) -> dict[str, Any]:
         return {
-            "name": self.name,
+            "name": self.called,
             "does": self.about,
             "params": "urls: pages of this kind (list)\nsave?: write a spreadsheet, default false",
         }
 
 
+PARTS = [name for name in Recipe.__dataclass_fields__ if name != "ours"]
+
+
 def now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
 
 
 def days_since(when: str) -> float:
@@ -100,7 +120,7 @@ def parse(raw: Any) -> Recipe:
         raise _bad("it is too big")
     if not isinstance(raw, dict):
         raise _bad("it has no fields")
-    known = {k: raw[k] for k in Recipe.__dataclass_fields__ if k in raw}
+    known = {k: raw[k] for k in PARTS if k in raw}
     for part, check in (
         ("name", _name_wrong), ("like", _like_wrong), ("way", _way_wrong), ("made", _date_wrong),
         ("proven", _date_wrong), ("fields", _fields_wrong), ("data", _data_wrong),
@@ -110,7 +130,13 @@ def parse(raw: Any) -> Recipe:
         if needed and (why := check(known.get(part), known)):
             raise _bad(why)
     lists = {k: tuple(known[k]) for k in ("data", "facts", "mended") if k in known}
-    return Recipe(**known | lists)
+    recipe = Recipe(**known | lists)
+    return replace(recipe, facts=tuple(f for f in recipe.facts if _same_kind(recipe, f)))
+
+
+def _same_kind(recipe: Recipe, fact: dict[str, Any]) -> bool:
+    """A list of rows can't test a tool that reads one record, nor the other way round."""
+    return isinstance(fact["values"], list) == bool(recipe.rows)
 
 
 def _name_wrong(name: Any, _: dict) -> str | None:
@@ -140,7 +166,7 @@ def _fields_wrong(fields: Any, _: dict) -> str | None:
     if len(fields) > 40:
         return "it is too big"
     for name, how in fields.items():
-        if not FIELD.fullmatch(name):
+        if not FIELD.fullmatch(name) or name in TAKEN:
             return f"{name[:40]!r} can't be a field name"
         if why := valid(how):
             return why
@@ -164,7 +190,17 @@ def _data_wrong(data: Any, raw: dict) -> str | None:
     # The host is never filled in, so what the address leads to can't depend on the page.
     if any("{" in "/".join(d.split("/")[:3]) or site(_filled(d)) != home for d in data):
         return "it wants to visit another site"
-    return None
+    return _unsafe(data, raw)
+
+
+def _unsafe(addresses: list[str], raw: dict) -> str | None:
+    """What is asked from an https site must not travel in the open."""
+    open_ones = any(a.lower().startswith("http:") for a in addresses)
+    return "it has an http address for an https site" if open_ones and _https(raw["like"]) else None
+
+
+def _https(url: str) -> bool:
+    return url.lower().startswith("https:")
 
 
 def _filled(pattern: str) -> str:
@@ -184,7 +220,7 @@ def _facts_wrong(facts: Any, raw: dict) -> str | None:
         records = values if raw.get("rows") and isinstance(values, list) else [values]
         if not all(isinstance(r, dict) and all(map(_simple, r.values())) for r in records):
             return "a fact says something that isn't a value"
-    return None
+    return _unsafe([fact["url"] for fact in facts], raw)
 
 
 def _simple(value: Any) -> bool:
@@ -197,28 +233,36 @@ def _mended_wrong(mended: Any, _: dict) -> str | None:
 
 
 def dump(recipe: Recipe) -> dict[str, Any]:
-    return {k: v for k in Recipe.__dataclass_fields__ if (v := getattr(recipe, k)) or k == "fields"}
+    return {k: v for k in PARTS if (v := getattr(recipe, k)) or k == "fields"}
 
 
 def folder() -> Path:
     return home() / "learned"
 
 
-def _tested() -> dict[str, str]:
-    """Which files were written by this machine, after testing them here. {name: fingerprint}
+def private(name: str) -> Path:
+    """A file that is about this machine and its user, and is never shared with a tool."""
+    return home() / "private" / name
 
-    A file's own `proven` date only counts while it is the very file that was saved, because in a
-    file from someone else that date is just their word.
-    """
+
+def _key(make: bool = False) -> bytes:
+    """A secret of this machine, so that nobody else can make its stamps."""
+    file = private("key")
+    if make and not file.exists():
+        write(file, secrets.token_bytes(32), over=False)
     try:
-        known = json.loads((folder() / ".tested").read_text("utf-8"))
-        return known if isinstance(known, dict) else {}
-    except (OSError, ValueError, RecursionError):
-        return {}
+        return file.read_bytes()
+    except OSError:
+        return b""
 
 
-def _fingerprint(text: bytes) -> str:
-    return hashlib.sha256(text).hexdigest()
+def _stamp(raw: dict[str, Any], name: str, key: bytes, ours: bool) -> str:
+    """Proof that this very file was written here, and whether the tool was also taught here.
+
+    Without it a file is someone else's, and the date of its last test is just their word.
+    """
+    text = json.dumps([ours, name, raw], sort_keys=True).encode()
+    return hmac.new(key, text, hashlib.sha256).hexdigest()
 
 
 def _plain(name: str) -> str:
@@ -249,32 +293,32 @@ def free_name(wanted: str, like: str, fields: Any) -> str:
     return next(name for name in names if _free(name, like, fields))
 
 
+def refuse_taken(name: str, like: str) -> None:
+    """Say so before anything is learned for a name that belongs to another tool."""
+    old = _open(folder() / f"{name}.json")
+    if name in _taken() or old and old.like != like:
+        raise ResourceError(f"Another tool is called {name}. Choose another name for this.")
+
+
 def save(recipe: Recipe) -> Path:
     if not _free(recipe.name, recipe.like, recipe.fields):
         raise ResourceError(f"Another tool is called {recipe.name}. Choose another name for this.")
-    for address in (recipe.like, *recipe.data, *(f["url"] for f in recipe.facts)):
-        if secret := secret_in(address):
-            raise ResourceError(
-                f"The address has a private part, {secret}. A learned tool remembers its addresses "
-                "and may be shared, so learn from the same page without that part."
-            )
+    refuse_secrets(recipe.like, *recipe.data, *(f["url"] for f in recipe.facts))
     raw = json.loads(json.dumps(dump(recipe)))
     parse(raw)
-    text = json.dumps(raw, ensure_ascii=False, indent=1).encode()
-    folder().mkdir(parents=True, exist_ok=True)
     file = folder() / f"{recipe.name}.json"
-    _write(file, text)
-    _write(folder() / ".tested", json.dumps(_tested() | {recipe.name: _fingerprint(text)}).encode())
+    try:
+        raw["stamp"] = _stamp(raw, recipe.name, _key(make=True), recipe.ours)
+        text = json.dumps(raw, ensure_ascii=False, indent=1).encode()
+        if len(text) > LARGEST:
+            raise _bad("it is too big")
+        write(file, text)
+    except OSError as e:
+        raise ResourceError(f"Could not save the tool in {folder()}: {e.strerror}") from None
     return file
 
 
-def _write(file: Path, text: bytes) -> None:
-    new = file.with_suffix(".new")
-    new.write_bytes(text)
-    new.replace(file)
-
-
-def _open(file: Path, tested: str = "") -> Recipe | None:
+def _open(file: Path) -> Recipe | None:
     """None for a file that is no good, so that one of those can never stop all the others."""
     try:
         about = file.stat()
@@ -282,27 +326,33 @@ def _open(file: Path, tested: str = "") -> Recipe | None:
         return None
     if not file.is_file() or about.st_size > LARGEST:
         return None
-    return _read(file, about.st_mtime_ns, tested)
+    return _read(file, about.st_mtime_ns, _key())
 
 
 @functools.lru_cache(maxsize=2000)
-def _read(file: Path, changed: int, tested: str) -> Recipe | None:
+def _read(file: Path, changed: int, key: bytes) -> Recipe | None:
     try:
-        text = file.read_bytes()
-        recipe = replace(parse(json.loads(text)), name=file.stem)
+        raw = json.loads(file.read_bytes())
+        recipe = replace(parse(raw), name=file.stem)
     except (OSError, ValueError, RecursionError, ResourceError):
         return None
-    return recipe if _fingerprint(text) == tested else replace(recipe, proven="")
+    if file.parent == SHIPPED:
+        return replace(recipe, ours=True)
+    stamp = raw.pop("stamp", "")
+    for ours in (True, False):
+        if key and stamp == _stamp(raw, file.stem, key, ours):
+            return replace(recipe, ours=ours)
+    return replace(recipe, proven="")
 
 
 def all_recipes() -> dict[str, Recipe]:
     """The ones that came with Resourceful, then the ones made here, which win."""
-    found, tested = {}, _tested()
+    found: dict[str, Recipe] = {}
     for place in (SHIPPED, folder()):
         for file in sorted(place.glob("*.json")) if place.is_dir() else ():
             if not NAME.fullmatch(file.stem) or file.stem in _taken():
                 continue
-            if recipe := _open(file, str(tested.get(file.stem))):
+            if (recipe := _open(file)) and (recipe.ours or recipe.name not in found):
                 found[recipe.name] = recipe
     return found
 
@@ -311,5 +361,6 @@ def forget(name: str) -> bool:
     file = folder() / f"{name}.json"
     if NAME.fullmatch(name) and file.is_file():
         file.unlink()
+        private(f"{name}.json").unlink(missing_ok=True)
         return True
     return False
