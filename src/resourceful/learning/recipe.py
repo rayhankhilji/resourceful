@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ..borrowed.catalogue import all_tools, home
-from ..lib.net import slug, write
+from ..lib.net import patiently, slug, write
 from ..registry import ResourceError, all_resources
 from .load import refuse_secrets, site
 from .program import valid, valid_rows
@@ -251,7 +251,7 @@ def _key(make: bool = False) -> bytes:
     if make and not file.exists():
         write(file, secrets.token_bytes(32), over=False)
     try:
-        return file.read_bytes()
+        return patiently(file.read_bytes)
     except OSError:
         return b""
 
@@ -321,7 +321,7 @@ def save(recipe: Recipe) -> Path:
 def _open(file: Path) -> Recipe | None:
     """None for a file that is no good, so that one of those can never stop all the others."""
     try:
-        about = file.stat()
+        about = patiently(file.stat)
     except OSError:  # A link that leads nowhere, or a file that has just gone.
         return None
     if not file.is_file() or about.st_size > LARGEST:
@@ -332,7 +332,7 @@ def _open(file: Path) -> Recipe | None:
 @functools.lru_cache(maxsize=2000)
 def _read(file: Path, changed: tuple[int, ...], key: bytes) -> Recipe | None:
     try:
-        raw = json.loads(file.read_bytes())
+        raw = json.loads(patiently(file.read_bytes))
         recipe = replace(parse(raw), name=file.stem)
     except (OSError, ValueError, RecursionError, ResourceError):
         return None

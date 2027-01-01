@@ -164,16 +164,14 @@ def fetch_page(http: httpx.Client, url: str, attempts: int = 3, **kwargs) -> htt
         raise ResourceError(f"Could not load {url}: {why}".strip()) from None
 
 
-def _replace(new: str, file: Path) -> None:
-    """Windows refuses for a moment while another program has the old file open."""
-    for wait in (0.01, 0.03, 0.1, 0.3, 1):
+def patiently(do: Callable[..., Any], *args: Any) -> Any:
+    """Windows refuses a file for a moment while another program has it open or is replacing it."""
+    for wait in (0.01, 0.03, 0.1, 0.3, 1) if os.name == "nt" else ():
         try:
-            return os.replace(new, file)
+            return do(*args)
         except PermissionError:
-            if os.name != "nt":
-                raise
             time.sleep(wait * (1 + random.random()))
-    os.replace(new, file)
+    return do(*args)
 
 
 def write(file: Path, data: bytes, over: bool = True) -> None:
@@ -193,7 +191,7 @@ def write(file: Path, data: bytes, over: bool = True) -> None:
                 return None
             except OSError:
                 pass  # Some disks have no links, and then the last one wins after all.
-        _replace(new, file)
+        patiently(os.replace, new, file)
     finally:
         Path(new).unlink(missing_ok=True)
 
