@@ -7,9 +7,10 @@ import json
 import re
 import shutil
 import sys
+import zlib
 from pathlib import Path
 
-from resourceful import registry, search
+from resourceful import meaning, registry, search
 from resourceful.borrowed import catalogue
 
 ROOT = Path(__file__).parents[1]
@@ -28,6 +29,24 @@ def extra(text: str, *already: str) -> str:
     return " ".join(sorted(set(search.words(text)) - set(search.words(" ".join(already)))))
 
 
+def write_meanings() -> None:
+    """What the search box loads once someone uses it: the meanings, and the words of every ask."""
+    entries, raw = registry.entries(), meaning.FILE.read_bytes()
+    if len(meaning.model().known) != sum(len(e.asks) for e in entries):
+        sys.exit("words/meaning.bin is older than the tools. Run scripts/search/build.py first.")
+    # Words in a text that counts for at least as much would change nothing.
+    asks = []
+    for e in entries:
+        already = (text for weight, text in e.texts if weight >= (1.5 if e.ours else 2))
+        asks.append([len(e.asks), extra(" ".join(e.asks), *already)])
+    (PUBLIC / "asks.json").write_text(json.dumps(asks, separators=(",", ":")), "utf-8")
+    # Cloudflare doesn't compress binary files, so do it here. Another zlib may pack it differently,
+    # which isn't worth a new copy in git.
+    packed = PUBLIC / "meaning.bin"
+    if not packed.exists() or zlib.decompress(packed.read_bytes()) != raw:
+        packed.write_bytes(zlib.compress(raw, 9))
+
+
 def main() -> None:
     tools = [
         {
@@ -35,7 +54,7 @@ def main() -> None:
             "about": r.summary,
             "group": "Built in",
             "more": " ".join(r.tags),
-            "also": extra(r.description, r.summary),
+            "also": r.description.partition("\n\n")[2],
         }
         for r in registry.all_resources().values()
     ]
@@ -50,9 +69,15 @@ def main() -> None:
         }
         for t in catalogue.all_tools().values()
     ]
-    data = {"objects": OBJECTS, "tools": tools}
+    words = {
+        "ignored": " ".join(sorted(search._IGNORED)),
+        "vague": " ".join(sorted(search._VAGUE)),
+        "same": search._SAME,
+    }
+    data = {"objects": OBJECTS, "words": words, "tools": tools}
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     (PUBLIC / "tools.js").write_text(f"window.TOOLS={text}\n", "utf-8")
+    write_meanings()
     shutil.copytree(ROOT / "brand/objects", PUBLIC / "objects", dirs_exist_ok=True)
     for name in ("crow-standing", "crow-empty"):
         shutil.copy(ROOT / f"brand/{name}.svg", PUBLIC / f"{name}.svg")

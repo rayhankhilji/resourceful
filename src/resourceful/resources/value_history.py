@@ -1,0 +1,99 @@
+"""One value, back through the years, from public archives."""
+
+import re
+from typing import TYPE_CHECKING, Annotated, Any
+
+import httpx
+from pydantic import Field
+
+from ..lib.net import web_url
+from ..registry import Check, ResourceError, resource
+
+if TYPE_CHECKING:
+    from ..lib.archive import Copy
+
+
+def _day(stamp: str) -> str:
+    return f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}"
+
+
+@resource("timeline", "over", "years", "changed", "trend", "price", "track", "past", "graph", "chart",
+          "used", "archive", "wayback", "since", "growth", "time", checks=[
+    Check("Python versions", {"url": "https://www.python.org/downloads/", "since": "2017", "value": "3.11.3", "until": "20230415", "copies": 5},
+          lambda r: len(r["history"]) >= 4 and all(h["value"].startswith("3.") for h in r["history"])),
+])  # fmt: skip
+def value_history(
+    url: Annotated[str, Field(description="The page that shows the value")],
+    value: Annotated[str, Field(description="What it says now, copied exactly as shown")],
+    since: Annotated[str, Field(description="Earliest year or date, such as 2015")] = "2013",
+    until: Annotated[str, Field(description="Latest year or date")] = "",
+    copies: Annotated[
+        int, Field(description="How many points in time, up to 40", ge=2, le=40)
+    ] = 12,
+) -> dict[str, Any]:
+    """See how one value on a web page changed over the years: a price, a version, a count, a name.
+
+    Show it the value once. It reads old copies of the page from public archives and keeps track of
+    the value through redesigns. Entries marked `likely` are not proven. Takes around a minute.
+    """
+    from ..learning.follow import follow
+    from ..learning.page import Page
+    from ..lib.archive import Archives
+
+    url = web_url(url)
+    since, until = (re.sub(r"\D", "", d) for d in (since, until))
+    if not value.strip():
+        raise ResourceError("Say what the value is now, copied exactly as the page shows it.")
+    archives = Archives()
+
+    class Old:
+        def __init__(self, copy: "Copy"):
+            self.when, self.link, self._copy = copy.when, copy.link, copy
+
+        def page(self) -> Page | None:
+            try:
+                return Page(self._copy.read(), url)
+            except (httpx.HTTPError, ResourceError, OSError, IndexError):
+                return None  # Damaged or withheld. The others may be fine.
+
+    found, source = archives.copies(url, since, until, copies)
+    if not found:
+        raise ResourceError(f"No public archive has copies of {url} from then.")
+
+    def between(newer: str, older: str) -> list[Old]:
+        extra, _ = archives.copies(url, older, newer, 4)
+        return [Old(c) for c in extra if older < c.when < newer]
+
+    old = [Old(c) for c in found]
+    now = _live(url, value)
+    seen, breaks = follow(now, value, old, between)
+    if not seen:
+        raise ResourceError(
+            f"{value!r} is not on {url} now, nor on its newest archived copy from "
+            f"{_day(found[0].when)} ({found[0].link}). Copy a value one of them shows."
+        )
+    history = [
+        {"date": _day(s.when), "value": s.value} | ({"note": s.how} if s.how else {})
+        for s in sorted(seen, key=lambda s: s.when)
+    ]
+    return {
+        "url": url,
+        "history": history,
+        "redesigns": [_day(b) for b in sorted(breaks)],
+        "source": source,
+        "newest_copy": found[0].link,
+    }
+
+
+def _live(url: str, value: str) -> Any:
+    """The page as it is today, if the value is on it. An older value is fine too."""
+    from ..learning.load import Loader
+    from ..learning.page import clean
+    from ..learning.teach import programs
+
+    try:
+        with Loader() as load:
+            page = load.page(url)
+    except ResourceError:
+        return None
+    return page if programs(page, clean(value)) else None
