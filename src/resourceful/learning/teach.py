@@ -3,13 +3,33 @@
 import math
 import re
 from collections import defaultdict
+from dataclasses import dataclass, field
+from itertools import pairwise
+from typing import Any, NamedTuple
 from urllib.parse import urljoin
 
 from .page import clean, label, norm, numbers
-from .program import find, fits, run, same
+from .program import (
+    DOUBTFUL,
+    around,
+    find,
+    fits,
+    locate,
+    pooled,
+    run,
+    same,
+    signs,
+    source,
+)
 
 # Set on half of SWDE, a public set of 80 real websites, and measured on the other half.
 HEAT, PRIOR, AGREE, FLOOR = 1.0, 0.4, 3.0, 0.35
+ALTERED = 2.5  # cost of an answer that is the right number without its sign, unit or format
+CALLED = 1.5  # credit for a label that is what the field was called
+SOME = 0.6  # credit for giving at least two different answers on the other pages
+UNSETTLED = 0.7  # as sure as a field gets while a question about it is open
+CLOSE = 0.6  # the same, before the answers have been weighed against each other
+SPLIT = 0.35  # when the runner-up has this share of the winner's support, ask
 MAX_TARGETS = 30
 MAX_PROGRAMS = 2500
 SEMANTIC = ("itemprop", "property", "name", "rel", "itemtype", "data-testid", "data-test", "data-qa", "data-cy",
@@ -24,9 +44,7 @@ def generated(name) -> bool:
         return True
     tail = re.split(r"[-_]", name)[-1]
     mixed = sum(
-        1
-        for a, b in zip(tail, tail[1:])
-        if a.isdigit() != b.isdigit() or (a.islower() and b.isupper())
+        1 for a, b in pairwise(tail) if a.isdigit() != b.isdigit() or (a.islower() and b.isupper())
     )
     return (len(tail) >= 5 and any(c.isdigit() for c in tail) and mixed >= 2) or bool(
         re.search(r"\d{3,}", name)
@@ -78,9 +96,12 @@ def cuts(text, v):
                 and not any(ch.isdigit() for ch in v)
             ):
                 out.append(({"until": "digit"}, 0.6))  # "Austen, Jane, 1775-1817"
-            for a in afters:
-                for b in befores:
+            # in a fixed order, so that the same lesson always makes the same recipe
+            for a in sorted(afters, key=str):
+                for b in sorted(befores, key=str):
                     c = {k: x for k, x in (("after", a), ("before", b)) if x}
+                    if b and norm(b) == norm(post):
+                        c["end"] = True  # the last "more" in the text, not the first
                     digits = any(ch.isdigit() for ch in (a or "") + (b or ""))
                     if c:
                         out.append((c, 0.5 + 0.25 * (len(c) - 1) + 0.5 * digits))
@@ -108,12 +129,17 @@ def targets(page, v, scope=None):
     root = scope if scope is not None else 0
     numeric = len(numbers(v)) == 1 and not any(c.isalpha() for c in v)
     want = v.casefold()
+    mine = numbers(v)[0][0] if numeric else None
+    figure = next((c for c in v if c in "123456789"), "0")
 
     def holds(text):
         if want in text.casefold():
             return True
         return (
-            numeric and len(text) < 300 and any(n == numbers(v)[0][0] for n, _, _ in numbers(text))
+            numeric
+            and len(text) < 300
+            and figure in text
+            and any(n == mine for n, _, _ in numbers(text))
         )
 
     # descend to the deepest elements holding it
@@ -274,6 +300,7 @@ def places(page, i, scope=None):
                 for r, rc in rel:
                     out.append(([step, *r], kind, c + rc + 0.05 * up))
         a, up = page.parent[a], up + 1
+    out += _columns(page, i, scope)
     text = page.chunks[page.c0[i]] if page.c0[i] < page.c1[i] else ""
     if page.owner[page.c0[i]] == i if text else False:
         t = label(text.partition(":")[0]) if ":" in text[:60] else ""
@@ -304,23 +331,25 @@ def places(page, i, scope=None):
         if not owners:
             continue
         j = owners[0]
-        hits = page.labels()[t]
+        as_label = page.tag[j] in ("dt", "th", "label")
+        hits = [h for h in page.labels()[t] if not as_label or page.tag[h] == page.tag[j]]
         hits = page.within(hits, scope) if scope is not None else hits
         if j not in hits:
             continue
         n = hits.index(j)
         if n > 4 or j >= i or page.last[j] >= i:
             continue
-        step = {"label": t, "n": n} if n else {"label": t}
+        step = {"label": t} | ({"tag": page.tag[j]} if as_label else {}) | ({"n": n} if n else {})
         cost = 0.7 + 0.5 * back + 0.5 * n + _label_cost(t)
         after = [x for x in page.by_tag[tag] if x > page.last[j] and page.inside(x, scope)]
         if i not in after:
             continue
         m = after.index(i)
         if m < 5:
-            out.append(
-                ([step, {"follow": tag, "n": m} if m else {"follow": tag}], "label", cost + 0.3 * m)
-            )
+            then = {"follow": tag} | ({"n": m} if m else {})
+            if page.c1[j] == page.c0[i]:
+                then["next"] = True
+            out.append(([step, then], "label", cost + 0.3 * m))
         a, up = page.parent[j], 1
         while a >= 0 and page.last[a] < i:
             a, up = page.parent[a], up + 1
@@ -337,6 +366,32 @@ def places(page, i, scope=None):
         steps, c = _steps_down(page, scope, i)
         out.append((steps, "path", 1.6 + c * 0.6))
     return out
+
+
+def _columns(page, i, scope):
+    """The cell under a heading, in this row or in the row that begins with a given name."""
+    cell, row = page.up_to(i, ("td", "th")), page.up_to(i, ("tr",))
+    if cell is None or row is None or scope is not None and row != scope:
+        # in a list, a cell may have begun in a row above the record
+        if cell is None or scope is None or not page.grid(scope):
+            return []
+        row = scope
+    named = page.grid(row) or {}
+    head = next((h for h, c in named.items() if c == cell), None)
+    if head is None:
+        return []
+    down, cost = _steps_down(page, cell, i)
+    steps = [{"col": head}, *down]
+    if scope is not None:
+        return [(steps, "head", 0.1 + cost)]
+    first = next(iter(named.values()))
+    name = label(page.text(first))
+    hits = page.labels().get(name, ())
+    if first == cell or not _wordy(name) or first not in hits or hits.index(first) > 4:
+        return []
+    n = hits.index(first)
+    start = {"label": name, "n": n} if n else {"label": name}
+    return [([start, *steps], "label", 0.5 + cost + 0.5 * n)]
 
 
 def anchors_in(page, i, a):
@@ -359,7 +414,7 @@ def _label_cost(t):
 
 
 def _wordy(t):
-    return 1 < len(t) <= 40 and sum(c.isalpha() for c in t) >= 2
+    return t not in ("http", "https") and 1 < len(t) <= 40 and sum(c.isalpha() for c in t) >= 2
 
 
 def sayings(page, v, scope=None):
@@ -516,16 +571,24 @@ def generalize(path):
     return variants
 
 
+class Guess(NamedTuple):
+    """One way to read the value, and how far-fetched it is."""
+
+    spot: Any  # where on the taught page it reads
+    do: dict
+    kind: str
+    cost: float
+
+
 def programs(page, v, scope=None):
-    """Every program that gives exactly this value on this page, cheapest first."""
+    """Every program that gives this value on this page, cheapest first."""
     out = []
     if isinstance(scope, (dict, list)):
         out = json_programs(page, v, scope, "row")
     elif v:
         for take, i, options, cost in targets(page, v, scope):
-            where = _attr_place(page, take, i) if take[0] == "@" else page.c0[i] if take == "text" else [
-                k for k in range(page.c0[i], page.c1[i]) if page.owner[k] == i][int(take[3:])]  # fmt: skip
             spots = sorted(places(page, i, scope), key=lambda x: x[2])[:60]
+            where = _spot(page, take, i)
             for steps, kind, c in spots:
                 for how, extra in sorted(options, key=lambda x: x[1])[:6]:
                     p = {"at": steps}
@@ -539,207 +602,505 @@ def programs(page, v, scope=None):
             out += json_programs(page, v)
     # taking a piece out of a sentence is a guess when the value also stands alone somewhere
     alone = any("cut" not in p for _, p, _, _ in out)
-    out = [(w, p, k, c + (0.5 if alone and "cut" in p else 0)) for w, p, k, c in out]
-    out.sort(key=lambda x: x[3])
+    out = [Guess(w, p, k, c + (0.5 if alone and "cut" in p else 0)) for w, p, k, c in out]
+    out.sort(key=lambda g: g.cost)
     kept, seen = [], set()
-    for where, p, kind, cost in out:
-        key = repr(p)
+    for g in out:
+        key = repr(g.do)
         if key in seen:
             continue
         seen.add(key)
-        got = run(page, p, scope)
-        if got is not None and (same(got, v) or _same_url(page, got, v)):
+        got = run(page, g.do, scope)
+        if got == v or _same_url(page, got, v):
+            kept.append(g)
+        elif same(got, v):
             kept.append(
-                (where, p, kind, cost + (0.7 if got != v and got.casefold() == v.casefold() else 0))
+                g._replace(cost=g.cost + (0.7 if got.casefold() == v.casefold() else ALTERED))
             )
-            if len(kept) >= MAX_PROGRAMS:
-                break
-    return kept
+        if len(kept) >= MAX_PROGRAMS:
+            break
+    return sorted(kept, key=lambda g: g.cost)
 
 
-def _attr_place(page, take, i):
+def _spot(page, take, i):
     """Tooltips and alt texts repeat each other, so together they are one witness."""
-    return (
-        f"{take}{i}" if page.tag[i] == "meta" else "tooltip" if take in ("@title", "@alt") else take
-    )
+    if take == "text":
+        return page.c0[i]
+    if take[:3] == "own":
+        return [k for k in range(page.c0[i], page.c1[i]) if page.owner[k] == i][int(take[3:])]
+    if page.tag[i] == "meta":
+        return f"{take}{i}"
+    return "tooltip" if take in ("@title", "@alt") else take
 
 
 def _same_url(page, a, b):
-    return b.startswith(("http", "/")) and urljoin(page.base, a) == urljoin(page.base, b)
+    return (
+        bool(a) and b.startswith(("http", "/")) and urljoin(page.base, a) == urljoin(page.base, b)
+    )
+
+
+# --- what is it called on the page?
+
+
+def _words(text):
+    return [w for w in re.split(r"[\W_\d]+", text.casefold()) if len(w) >= 3]
+
+
+def named_like(name, text):
+    """Is a label what the field was called? "publicado" and "Publicado en", "bugs" and "BugReports"."""
+    return any(
+        a == b or min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a))
+        for a in _words(name)
+        for b in _words(text)
+    )
+
+
+def caption(page, p):
+    """The printed label a program starts from, if the value is the very next thing after it."""
+    if "said" in p:
+        return p["said"] if p.get("skip", 1) == 1 else None
+    at = p["at"] if "json" not in p else []
+    if not at:
+        return None
+    if "opens" in at[0]:
+        return at[0]["opens"]
+    if head := next((s["col"] for s in at if "col" in s), None):
+        return head
+    return at[0]["label"] if len(at) > 1 and at[1].get("next") else None
+
+
+def _marked_up(page, t):
+    """Is this text printed the way labels are: in a <th> or <dt>, or with a colon after it?"""
+    if any(page.chunks[k].rstrip().endswith(":") for k in page.said().get(t, ())):
+        return True
+    tags = ("dt", "th", "td", "label", "strong", "b")
+    return bool(page.opens().get(t)) or any(page.tag[i] in tags for i in page.labels().get(t, ()))
+
+
+def prints(page, t):
+    return t in page.said() or t in page.opens()
+
+
+def _of_title(page, t):
+    """A label that repeats words of the page's own title belongs to this page alone."""
+    title = " ".join(page.text(i) for i in page.by_tag.get("h1", ()))
+    return bool(title) and all(named_like(w, title) for w in _words(t) or [t])
+
+
+def own_labels(page, pool, name, others, siblings):
+    """The labels this value goes by on the page, or none if it stands without one."""
+    cost = {}
+    for g in pool:
+        t = caption(page, g.do)
+        if t and t not in others and not _of_title(page, t):
+            cost[t] = min(g.cost, cost.get(t, 99))
+    called = {t for t in cost if named_like(name, t) and not any(c.isdigit() for c in t)}
+    if called:
+        return called
+    half = len(siblings) / 2
+    real = {
+        t: c for t, c in cost.items()
+        if _marked_up(page, t) and sum(prints(x, t) for x, _ in siblings) >= max(1, half)
+    }  # fmt: skip
+    return {t for t, c in real.items() if c <= min(real.values()) + 0.75}
 
 
 # --- which of them is right?
 
 
+UNIT = re.compile(r"[-+~<>≤≥]?\s?\d[\d.,\s]*[^\W\d_]{1,8}[²³]?")  # 200 cm, 96.0 kg
+
+
 def shape_of(values):
     letters = [any(c.isalpha() for c in v) for v in values]
+    digits = [any(c.isdigit() for c in v) for v in values]
+    longest = max(len(v) for v in values)
+    marks = set.intersection(*(set(signs(v)) for v in values))
+    figures = all(
+        sum(c.isdigit() for c in v) > sum(c.isalpha() for c in v) or d and bool(signs(v))
+        for v, d in zip(values, digits)
+    )
     return {
-        "max": max(60, 6 * max(len(v) for v in values))
-        if max(len(v) for v in values) < 60
-        else 5000,
+        "max": max(24, 3 * longest) if figures else max(60, 6 * longest) if longest < 60 else 5000,
         # "76ers" does not mean every team has a number, but "$5.99" does mean every price has one
-        "digits": all(sum(c.isdigit() for c in v) > sum(c.isalpha() for c in v) for v in values),
-        "letters": True if all(letters) else False if not any(letters) else None,
+        "digits": figures,
+        # and "From £5" does not mean every price has words
+        "letters": False
+        if not any(letters)
+        else True
+        if all(letters) and not any(digits)
+        else None,
         **({"url": True} if all(v.startswith(("http", "/")) for v in values) else {}),
+        **({"unit": True} if all(UNIT.fullmatch(v) for v in values) else {}),
+        **({"signs": sorted(marks)} if marks and all(digits) else {}),
     }
 
 
-def learn_field(examples, siblings=(), keep=5, negatives=()):
+@dataclass
+class Candidate:
+    """A guess, and how it did on pages where nobody said what the answer is."""
+
+    guess: Guess
+    cost: float
+    said: tuple  # its answer on each sibling
+    label: str | None = None
+    prior: float = 0.0
+    fair: float = 1.0  # less for what looks like part of the site rather than of this page
+    trust: float = 1.0
+    agree: float | None = None
+    heard: float | None = None
+
+
+@dataclass
+class Case:
+    """Everything known about one wanted value."""
+
+    examples: list  # [(page, value, scope)]
+    siblings: list  # [(page, scope)], without answers
+    name: str = ""
+    others: dict = field(default_factory=dict)  # {name: value} also wanted from the taught page
+    labels: set = field(default_factory=set)
+
+    @property
+    def taught(self):
+        return self.examples[0]
+
+    def nameless(self, u):
+        """Doesn't this sibling print the value's label? Then it has no such value either."""
+        return bool(self.labels) and not any(prints(self.siblings[u][0], t) for t in self.labels)
+
+
+def learn_field(examples, siblings=(), name="", others=None, loose=False):
     """examples: [(page, value, scope)], siblings: [(page, scope)] without answers.
 
     Independent programs that agree on pages nobody labelled are what counts as proof.
+    `name` is what the field was called, `others` is what else was wanted from the first page, and
+    `loose` accepts the bare number for a value shown with a sign or unit.
     Returns {"field": ..., "proof": ..., "doubt": ...} or None.
     """
-    page, value, scope = examples[0]
-    pool = programs(page, value, scope)
-    if len(examples) > 1:
-
-        def score(p):
-            return sum(_right(x, run(x, p, s), v) for x, v, s in examples[1:])
-
-        marks = [score(p) for _, p, _, _ in pool]
-        top = max(marks, default=0)
-        if top == 0:
-            return None
-        pool = [(*c, m / (len(examples) - 1)) for c, m in zip(pool, marks) if m >= max(1, top - 1)]
-        top /= len(examples) - 1
-    else:
-        pool = [(*c, 1.0) for c in pool]
-        top = 1.0
+    case = Case(list(examples), list(siblings), name, others or {})
+    pool = _pool(case, loose)
     if not pool:
         return None
-    shape = shape_of([v for _, v, _ in examples])
-    # what each says on the unlabelled pages
-    rows, groups = [], {}
-    for where, p, kind, cost, fit in pool:
-        said = tuple(run(x, p, s) for x, s in siblings)
-        said = tuple(o if fits(shape, o) else None for o in said)
-        key = (said, kind, where)
-        if key in groups and (len(siblings) or groups[key] > 2):
-            groups[key] += 1
-            continue
-        groups[key] = groups.get(key, 0) + 1
-        rows.append(
-            {"where": where, "p": p, "kind": kind, "cost": cost + 3 * (top - fit), "said": said}
+    page, _, scope = case.taught
+    if not isinstance(scope, (dict, list)):
+        case.labels = own_labels(
+            page, [g for g, _ in pool], name, set(map(label, case.others.values())), case.siblings
         )
-        if len(rows) > 500:
-            break
-    known = {v.casefold() for _, v, _ in examples}
-    n = len(siblings)
-    for r in rows:
-        r["prior"] = math.exp(-HEAT * r["cost"])
-    if n:
-        # furniture: the same words on every page of the site are rarely what was asked for
-        bags = [x.bag() for x, _ in siblings] + [page.bag()]
-        half = max(2, (n + 1) / 2)
-        for r in rows:
-            fresh = 0
-            for o in r["said"]:
-                if o is not None and o.casefold() not in known:
-                    fresh += sum(o.casefold() in b for b in bags) < half
-            r["fresh"] = fresh / n
-            r["vary"] = max(0, len({canon(o) for o in r["said"] if o is not None}) - 1) / max(
-                1, n - 1
-            )
-        most = max(r["vary"] for r in rows)
-        if most >= 0.4:
-            for r in rows:
-                r["trust"] = (
-                    FLOOR + (1 - FLOOR) * (SOME + (1 - SOME) * r["vary"] / most)
-                    if r["vary"]
-                    else FLOOR
-                ) * (0.65 + 0.35 * r["fresh"])
-        for r in rows:
-            r["trust"] = r["fair"] = r.get("trust", 1.0)
-        # truth by agreement: every place on the page votes, and other routes to the same place add a little
-        for _ in range(2):
-            support = []
-            for u in range(n):
-                tally = defaultdict(lambda: defaultdict(float))
-                for r in rows:
-                    if r["said"][u] is not None:
-                        t = tally[canon(r["said"][u])]
-                        key = (r["where"], r["kind"])
-                        t[key] = max(t[key], r["prior"] * r["trust"])
-                sums = {k: pooled(t) for k, t in tally.items()}
-                support.append((sums, sum(sums.values()) or 1.0))
-            for r in rows:
-                agree = []
-                for u, o in enumerate(r["said"]):
-                    sums, total = support[u]
-                    # silence is neither right nor wrong, unless everyone else has an answer
-                    agree.append(sums[canon(o)] / total if o is not None else 0.25 if sums else 0.5)
-                r["agree"] = sum(agree) / n
-                r["heard"] = sum(o is not None for o in r["said"]) / n
-                r["trust"] = (0.15 + r["agree"]) ** AGREE * (0.3 + 0.7 * r["heard"]) * r["fair"]
-    else:
-        for r in rows:
-            r["trust"], r["agree"], r["heard"] = 1.0, None, None
-    rows.sort(key=lambda r: -(r["prior"] ** PRIOR) * r["trust"])
-    if n and rows[0]["heard"] == 0:
-        solo = True
-    else:
-        solo = False
-    best = rows[0]
-    chosen, kinds = [best], [best["kind"]]
-    for r in rows[1:]:
-        if len(chosen) >= keep:
-            break
-        if n:
-            both = [
-                (a, b) for a, b in zip(best["said"], r["said"]) if a is not None and b is not None
-            ]
-            if not both and not solo:
-                continue
-            if both and sum(canon(a) == canon(b) for a, b in both) < 0.75 * len(both):
-                continue
-        if kinds.count(r["kind"]) >= 2:
-            continue
-        chosen.append(r)
-        kinds.append(r["kind"])
-    peak = best["prior"] * best["trust"]
-    field = {
-        "programs": [
-            {"do": r["p"], "kind": r["kind"], "w": round(max(0.05, (r["prior"] * r["trust"] / peak) ** 0.5), 3),
-             "miss": 0.5 if r["heard"] is None else round(0.1 + 0.6 * r["heard"], 2)}
-            for r in chosen
-        ],
-        "shape": shape_of([v for _, v, _ in examples] + [o for o in best["said"] if o]),
-    }  # fmt: skip
-    doubt = None
-    if n:  # the page where the answers split most is the one worth asking about
-        for u in range(n):
-            sums, total = support[u]
-            ranked = sorted(sums.items(), key=lambda x: -x[1])
-            if len(ranked) > 1:
-                split = ranked[1][1] / ranked[0][1]
-                if split > 0.35 and (doubt is None or split > doubt["split"]):
-                    doubt = {
-                        "sibling": u,
-                        "options": [k for k, _ in ranked[:4]],
-                        "split": round(split, 2),
-                    }
+    found = _candidates(case, pool)
+    _drop_mute_labels(case, found)
+    support = _weigh(case, found)
+    found.sort(key=lambda c: -(c.prior**PRIOR) * c.trust)
+    chosen = _choose(case, found)
+    best = chosen[0]
     return {
-        "field": field,
+        "field": _field(case, found, chosen),
         "proof": {
-            "agree": best["agree"],
-            "heard": best["heard"],
-            "kinds": sorted(set(kinds)),
+            "agree": best.agree,
+            "heard": best.heard,
+            "kinds": sorted({c.guess.kind for c in chosen}),
             "tried": len(pool),
         },
-        "doubt": doubt,
+        "doubt": None if _settled(found) else _doubt(support),
+        "constant": _constant(case, best),
     }
 
 
-ECHO = 0.5
-SOME = 0.6  # credit for giving at least two different answers on the other pages
+def _pool(case, loose):
+    """The programs that give the right answer on the examples, each with what it got wrong."""
+    page, value, scope = case.taught
+    pool = programs(page, value, scope)
+    if loose:
+        pool = [
+            g._replace(cost=g.cost - ALTERED) if run(page, g.do, scope) != value else g
+            for g in pool
+        ]
+    elif sum(run(page, g.do, scope) == value for g in pool) >= 3:
+        # never 8.1 for ">=8.1" when all of it can be had
+        pool = [
+            g
+            for g in pool
+            if run(page, g.do, scope) == value or _same_url(page, run(page, g.do, scope), value)
+        ]
+    pool = _whole_first(page, pool, scope, label(value), map(label, case.others.values()))
+    pool = [g for g in pool if not _anothers(case, caption(page, g.do))] or pool
+    pool = [g._replace(cost=max(0.0, g.cost + _name_cost(case, caption(page, g.do)))) for g in pool]
+    more = case.examples[1:]
+    if not more:
+        return [(g, 0.0) for g in pool]
+    marks = [sum(_right(x, run(x, g.do, s), v) for x, v, s in more) for g in pool]
+    top = max(marks, default=0)
+    return [
+        (g, 3 * (top - m) / len(more)) for g, m in zip(pool, marks) if top and m >= max(1, top - 1)
+    ]
 
 
-def pooled(votes):
-    by_place = defaultdict(list)
-    for (where, _), w in votes.items():
-        by_place[where].append(w)
-    return sum(max(ws) + ECHO * (sum(ws) - max(ws)) for ws in by_place.values())
+def _name_cost(case, t):
+    """A label that is what the field was called is good news, and a word of the title bad news."""
+    if not t:
+        return 0
+    return -CALLED if named_like(case.name, t) else CALLED * _of_title(case.taught[0], t)
+
+
+def _whole_first(page, pool, scope, value, others):
+    """ "Easy" isn't the first word of "Easy pancakes" if the whole of that was wanted as well."""
+    longer = [t for t in others if t != value and value in t]
+    if not longer:
+        return pool
+    kept = [
+        g for g in pool if "cut" not in g.do
+        or not any(t in (source(page, g.do, scope)[0] or "").casefold() for t in longer)
+    ]  # fmt: skip
+    return kept or pool
+
+
+def _anothers(case, t):
+    """Is this the label of another wanted field?"""
+    return bool(t) and not named_like(case.name, t) and any(named_like(o, t) for o in case.others)
+
+
+def _candidates(case, pool):
+    """What each program says on the siblings. Programs that only repeat another are left out."""
+    page = case.taught[0]
+    shape = shape_of([v for _, v, _ in case.examples])
+    out, groups = [], defaultdict(int)
+    for g, wrong in pool:
+        said = tuple(run(x, g.do, s) for x, s in case.siblings)
+        # under one heading things are of one kind, even if "26 (LTS)" looks unlike "27"
+        said = tuple(o if g.kind == "head" or fits(shape, o) else None for o in said)
+        t = caption(page, g.do) if case.labels else None
+        t = t if t in case.labels else None
+        key = (said, g.kind, g.spot, t)
+        groups[key] += 1
+        if groups[key] > (1 if case.siblings else 3):
+            continue
+        out.append(Candidate(g, g.cost + wrong, said, t, math.exp(-HEAT * (g.cost + wrong))))
+        if len(out) >= 500:
+            break
+    return out
+
+
+def _drop_mute_labels(case, found):
+    """A label is no use as a witness if the value can't be had from it on the other pages too."""
+    for t in list(case.labels):
+        printed = [u for u, (x, _) in enumerate(case.siblings) if prints(x, t)]
+        heard = [sum(c.said[u] is not None for u in printed) for c in found if c.label == t]
+        if printed and 2 * max(heard, default=0) < len(printed):
+            case.labels.discard(t)
+    for c in found:
+        c.label = c.label if c.label in case.labels else None
+
+
+def _weigh(case, found):
+    """Truth by agreement. Returns what each answer on each sibling has going for it."""
+    n = len(case.siblings)
+    if not n:
+        return []
+    _fairness(case, found)
+    nameless = [case.nameless(u) for u in range(n)]
+    for c in found:
+        c.trust = c.fair
+    # every turn sides more with the leader, so a close race shows only before the first
+    first = [_tally(found, u) for u in range(n)]
+    for _ in range(2):
+        support = [_tally(found, u) for u in range(n)]
+        for c in found:
+            agree = []
+            for u, o in enumerate(c.said):
+                sums = support[u]
+                if nameless[u]:
+                    agree.append(1.0 if o is None else 0.0)
+                elif o is None:  # neither right nor wrong, unless everyone else has an answer
+                    agree.append(0.25 if sums else 0.5)
+                else:
+                    agree.append(sums[canon(o)] / sum(sums.values()))
+            there = [o is not None for o, gone in zip(c.said, nameless) if not gone]
+            c.agree = sum(agree) / n
+            c.heard = sum(there) / len(there) if there else 0.0
+            c.trust = (0.15 + c.agree) ** AGREE * (0.3 + 0.7 * c.heard) * c.fair
+    return [
+        {} if gone else {what: (w, close.get(what, 0)) for what, w in now.items()}
+        for gone, now, close in zip(nameless, support, first)
+    ]
+
+
+def _tally(found, u):
+    """{answer: weight} on one sibling, where every spot has a say and its copies add little."""
+    votes = defaultdict(lambda: defaultdict(dict))
+    for c in found:
+        if c.said[u] is not None:
+            kinds = votes[canon(c.said[u])][c.guess.spot]
+            kinds[c.guess.kind] = max(kinds.get(c.guess.kind, 0), c.prior * c.trust)
+    return {
+        what: pooled({spot: list(kinds.values()) for spot, kinds in spots.items()})
+        for what, spots in votes.items()
+    }
+
+
+def _fairness(case, found):
+    """Words that are the same on every page of the site are rarely what was asked for."""
+    n, page = len(case.siblings), case.taught[0]
+    known = {canon(v) for _, v, _ in case.examples}
+    bags = [x.bag() for x, _ in case.siblings] + [page.bag()]
+    half = max(2, (n + 1) / 2)
+    varies = [
+        max(0, len({canon(o) for o in c.said if o is not None}) - 1) / max(1, n - 1) for c in found
+    ]
+    most = max(varies)
+    for c, vary in zip(found, varies):
+        if most >= 0.4:
+            fresh = sum(
+                sum(o.casefold() in b for b in bags) < half
+                for o in c.said
+                if o is not None and canon(o) not in known
+            )
+            change = SOME + (1 - SOME) * vary / most if vary else 0
+            c.fair = (FLOOR + (1 - FLOOR) * change) * (0.65 + 0.35 * fresh / n)
+        if "cut" in c.guess.do and _furniture(case, c.guess.do):
+            c.fair *= 0.15
+
+
+def _furniture(case, p):
+    """A piece of a sentence every page has, like the 100 of "free delivery over $100"."""
+    page, _, scope = case.taught
+    here = source(page, p, scope)[0]
+    there = [source(x, p, s)[0] for x, s in case.siblings]
+    there = [t for t in there if t is not None]
+    return len(there) > 1 and all(t == here for t in there)
+
+
+def _choose(case, found, keep=5):
+    """The best, and others that say the same by other means."""
+    best, chosen = found[0], [found[0]]
+    solo = not best.heard
+    for c in found[1:]:
+        if len(chosen) >= keep:
+            break
+        if case.siblings:
+            both = [(a, b) for a, b in zip(best.said, c.said) if a is not None and b is not None]
+            if not both and not solo:
+                continue
+            if sum(canon(a) == canon(b) for a, b in both) < 0.75 * len(both):
+                continue
+        if sum(x.guess.kind == c.guess.kind for x in chosen) < 2:
+            chosen.append(c)
+    return chosen
+
+
+def _field(case, found, chosen):
+    """What goes into the recipe."""
+    best = chosen[0]
+    peak = best.prior * best.trust
+    spots = list(dict.fromkeys(c.guess.spot for c in chosen))
+    out = {
+        "programs": [
+            {
+                "do": _with_words(case, c.guess.do),
+                "kind": c.guess.kind,
+                "w": round(min(1, max(0.05, (c.prior * c.trust / peak) ** 0.5)), 3),
+                "miss": 0.5 if c.heard is None else round(0.1 + 0.6 * c.heard, 2),
+                "spot": spots.index(c.guess.spot),
+            }
+            for c in chosen
+        ],
+        "shape": shape_of([v for _, v, _ in case.examples] + [o for o in best.said if o]),
+    }
+    witness = [c for c in found if c.label and _bears_out(case, c, best)]
+    witness = sorted(witness, key=lambda c: c.cost)[:3]
+    if witness:
+        out["witness"] = [_with_words(case, c.guess.do) for c in witness]
+    elif within := _within(case, chosen):
+        out["within"] = within
+    if then := next((t for c in witness if (t := _then(case, c))), None):
+        out["then"] = then
+    return out
+
+
+def _bears_out(case, witness, best):
+    """A label that isn't the field's own name has to agree with the answer on most other pages."""
+    both = [(a, b) for a, b in zip(witness.said, best.said) if a is not None and b is not None]
+    agreed = sum(canon(a) == canon(b) for a, b in both)
+    return named_like(case.name, witness.label) or 2 * agreed >= len(both)
+
+
+def _then(case, c):
+    """What is printed after the value, if that is the same on every page we have seen."""
+    if "said" not in c.guess.do:
+        return None
+    p = {
+        "said": c.guess.do["said"],
+        "skip": c.guess.do.get("skip", 1) + 1,
+        "n": c.guess.do.get("n", 0),
+    }
+    page, _, scope = case.taught
+    spoke = [(x, s) for (x, s), o in zip(case.siblings, c.said) if o is not None]
+    after = {label(run(x, p, s)) for x, s in [(page, scope), *spoke]}
+    return [p, after.pop()] if len(spoke) >= 3 and len(after) == 1 and "" not in after else None
+
+
+def _with_words(case, p):
+    """For a figure cut from a short phrase, keep the words around it that every page repeats."""
+    page, value, scope = case.taught
+    if "cut" not in p or not {"number", "after", "before"} & set(p["cut"]):
+        return p
+    text = source(page, p, scope)[0]
+    if len(text) > 60:
+        return p
+    there = [source(x, p, s)[0] or "" for x, s in case.siblings if run(x, p, s) is not None]
+    stems = {
+        w[: max(4, len(w) - 2)] for w in _words(text.casefold().replace(value.casefold(), " ", 1))
+    }
+    near = sorted(w for w in stems if all(w in t.casefold() for t in there))
+    return p | {"cut": p["cut"] | {"near": near}} if near else p
+
+
+def _within(case, chosen):
+    """The closest named containers of the value that other pages have as well."""
+    page, _, scope = case.taught
+    p = next((c.guess.do for c in chosen if "at" in c.guess.do and "json" not in c.guess.do), None)
+    if p is None or scope is not None:
+        return []
+    names = around(page, locate(page, p["at"]))
+    return [
+        x for x in names if not generated(x[1:]) and not any(ch.isdigit() for ch in x)
+        and len(x) < 80 and any(x[1:] in (s.by_id if x[0] == "#" else s.by_class) for s, _ in case.siblings)
+    ][:5]  # fmt: skip
+
+
+def _constant(case, best):
+    """What it said on every other page, if that was one and the same thing but not the taught one."""
+    said = {canon(o): o for o in best.said if o is not None}
+    one = (
+        len(said) == 1
+        and len(case.siblings) > 1
+        and not any(_right(p, *said.values(), v) for p, v, _ in case.examples)
+    )
+    return next(iter(said.values())) if one else None
+
+
+def _settled(found):
+    """A printed label says which of two answers is meant, unless it could be either of two labels."""
+    labelled = [c for c in found if c.label]
+    return bool(labelled) and all(
+        canon(a) == canon(b)
+        for c in labelled
+        for a, b in zip(labelled[0].said, c.said)
+        if a is not None and b is not None
+    )
+
+
+def _doubt(support):
+    """The sibling where the answers split most is the one worth asking about."""
+    worst = None
+    for u, sums in enumerate(support):
+        ranked = sorted(sums, key=lambda k: -sums[k][0])
+        for other in ranked[1:]:
+            late, early = (sums[other][k] / max(sums[ranked[0]][k], 1e-9) for k in (0, 1))
+            split = max(late, min(early, 1 / max(early, 1e-9)))
+            if (late > SPLIT or early > CLOSE) and (worst is None or split > worst["split"]):
+                options = [ranked[0], other, *(k for k in ranked[1:4] if k != other)]
+                worst = {"sibling": u, "options": options, "split": round(split, 2)}
+    return worst
 
 
 def _right(page, got, v):
@@ -758,21 +1119,44 @@ def canon(text):
 def learn(examples, siblings=()):
     """examples: [(page, {"field": value})] -> recipe, report."""
     recipe, report = {"fields": {}}, {}
+    first = {name: clean(v) for name, v in examples[0][1].items()}
     for name, value in examples[0][1].items():
         rows = [
             (p, clean(vals[name]), None) for p, vals in examples if vals.get(name) not in (None, "")
         ]
-        got = learn_field(rows, [(s, None) for s in siblings]) if rows else None
+        figure = isinstance(value, (int, float)) and not isinstance(value, bool)
+        others = {k: v for k, v in first.items() if k != name}
+        got = (
+            learn_field(rows, [(s, None) for s in siblings], name, others, figure) if rows else None
+        )
         if not got:
             report[name] = {
                 "failed": "the value is not on the page as text, attribute or embedded data"
             }
             continue
-        kind = "number" if isinstance(value, (int, float)) and not isinstance(value, bool) else None
-        if isinstance(value, str) and value.startswith(("http://", "https://")):
-            kind = "url"
-        if kind:
-            got["field"]["as"] = kind
-        recipe["fields"][name] = got["field"]
+        made = got["field"]
+        if figure:
+            made["as"] = "number"
+        elif isinstance(value, str) and value.startswith(("http://", "https://")):
+            made["as"] = "url"
+        twins = [
+            k
+            for k in first
+            if k != name and all(vals.get(k) == vals.get(name) for _, vals in examples)
+        ]
+        if twins:
+            made["twins"] = twins
+        if got["doubt"]:
+            # unsure until somebody settles it
+            made["most"] = round(min(UNSETTLED, 1 - got["doubt"]["split"] / 2), 2)
+        elif not siblings and len(examples) < 2:
+            made["most"] = DOUBTFUL
+        elif got["constant"] and "witness" not in made:
+            made["most"] = DOUBTFUL  # the taught page says one thing and all the others another
+        elif twins and "witness" not in made:
+            made["most"] = UNSETTLED  # nothing tells it from the other field
+        recipe["fields"][name] = made
         report[name] = {**got["proof"], "doubt": got["doubt"]}
+        if "witness" not in made:
+            report[name]["constant"] = got["constant"]
     return recipe, report

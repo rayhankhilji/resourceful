@@ -4,11 +4,23 @@ import json
 import re
 import unicodedata
 from bisect import bisect_left
+from collections import Counter
+from functools import lru_cache
 from html import unescape
+from itertools import islice
 from urllib.parse import urljoin
 
+import lxml.etree
 import lxml.html
 
+from ..registry import ResourceError
+
+MOST_ELEMENTS = 400_000  # About 300 MB of memory. The longest real pages have 300,000.
+MOST_ATTRIBUTES = 2000  # On one element. The parser's work grows with the square of these.
+DEEPEST = 1000  # Elements inside elements. Browsers stop at 512, the parser at 2048.
+DEEPEST_DATA = 60  # Lists and objects inside each other, in JSON.
+MOST_CLASSES = 5000  # characters
+MOST_COVERED = 1_000_000  # Places in all the tables. One cell can claim to cover a million.
 SKIP = {"script", "style", "noscript", "template", "svg", "iframe"}
 INLINE = {
     "a", "abbr", "b", "bdi", "bdo", "cite", "code", "em", "font", "i", "kbd", "mark", "q", "s",
@@ -16,12 +28,22 @@ INLINE = {
 }  # fmt: skip
 WS = re.compile(r"\s+")
 NUMBER = re.compile(r"\d[\d,.]*\d|\d")
+# "24 301 stars": spaces join digits only if the whole text is one number in groups of three.
+GROUPED = re.compile(r"\D{0,12}?([1-9]\d{0,2}(?: \d{3})+(?:[.,]\d{1,2})?)\D{0,12}")
 ASSIGN = re.compile(
-    r"(?:(?:var|let|const)\s+|window\.|self\.|globalThis\.)([A-Za-z_$][\w$.]*)\s*=\s*(?=[\[{])"
+    r"(?<![\w$.])(?:(?:var|let|const)\s+|window\.|self\.|globalThis\.)"
+    r"([A-Za-z_$][\w$.]{0,80})\s*=\s*(?=[\[{])"
 )
+ATTRIBUTE = rb"""[\s/]*+[^\s/>][^\s/>=]*+(?:\s*+=\s*+(?:"[^"]*+"?|'[^']*+'?|[^\s>"'][^\s>]*+)?)?+"""
+ATTRIBUTES = re.compile(ATTRIBUTE)
+TAG = re.compile(rb"<[a-zA-Z][^\s>/]*+(?:" + ATTRIBUTE + rb")*+")
+NOTE = re.compile(r"\[\w{1,3}\]")  # Wikipedia's footnote marks
 HIDDEN = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u200e\u200f\u2060\ufeff\u00ad"), None)
 
 
+@lru_cache(
+    maxsize=1000, typed=True
+)  # Learning reads the same few pieces of text many thousands of times.
 def norm(text) -> str:
     """The one way text is compared and returned: whitespace collapsed, invisible characters gone."""
     if not text:
@@ -34,11 +56,12 @@ def norm(text) -> str:
 
 def number(text):
     """'£1,234.50' -> 1234.5; None if there is no number. Handles 1.234,50 when unambiguous."""
-    m = NUMBER.search(text)
-    return _num(m.group(), text[: m.start()]) if m else None
+    found = numbers(text)
+    return found[0][0] if found else None
 
 
 def _num(s, before=""):
+    s = s.replace(" ", "")
     if "," in s and "." in s:
         s = (
             s.replace(".", "").replace(",", ".")
@@ -63,7 +86,10 @@ def _num(s, before=""):
 
 
 def numbers(text):
-    return [(_num(m.group(), text[: m.start()]), m.start(), m.end()) for m in NUMBER.finditer(text)]
+    """Every number in a text, with where it starts and ends."""
+    whole = GROUPED.fullmatch(text)
+    spans = [whole.span(1)] if whole else [m.span() for m in NUMBER.finditer(text)]
+    return [(_num(text[a:b], text[:a]), a, b) for a, b in spans]
 
 
 class Page:
@@ -72,16 +98,20 @@ class Page:
     def __init__(self, html, url="", xhr=None):
         self.url = url
         self.xhr = xhr or {}  # {url: parsed json}
+        if html[:2] in (b"\xff\xfe", b"\xfe\xff"):
+            html = html.decode("utf-16", "replace")
         if isinstance(html, str):
             html = html.encode("utf-8", "replace")
+            _refuse_too_many(html)
             parser = lxml.html.HTMLParser(
                 encoding="utf-8", remove_comments=True, remove_pis=True, huge_tree=True
             )
         else:
+            _refuse_too_many(html)
             parser = lxml.html.HTMLParser(remove_comments=True, remove_pis=True, huge_tree=True)
         try:
             root = lxml.html.document_fromstring(html or b"<html></html>", parser=parser)
-        except Exception:
+        except (lxml.etree.LxmlError, ValueError):
             root = lxml.html.document_fromstring(b"<html><body></body></html>")
         self.base = url
         self.els, self.last, self.parent, self.tag = [], [], [], []
@@ -95,6 +125,9 @@ class Page:
         self._opens = None
         self._bag = None
         self._id_heads = None
+        self._grids = {}
+        self._covered = 0
+        self._cell_labels = {}
         self._start = {}
         self._json = None
         self.scripts = []
@@ -103,7 +136,7 @@ class Page:
     def _walk(self, root):
         els, last, parent, tags = self.els, self.last, self.parent, self.tag
         chunks, owner, sep, c0, c1 = self.chunks, self.owner, self.sep, self.c0, self.c1
-        gap = True
+        gap, deep = True, 0
 
         def add(text, who):
             nonlocal gap
@@ -120,6 +153,7 @@ class Page:
             el, up, done = stack.pop()
             if done:
                 i = up
+                deep -= 1
                 last[i] = len(els) - 1
                 c1[i] = len(chunks)
                 if tags[i] not in INLINE:
@@ -140,7 +174,9 @@ class Page:
                 if el.tail and up >= 0:
                     add(el.tail, up)
                 continue
-            i = len(els)
+            i, deep = len(els), deep + 1
+            if i >= MOST_ELEMENTS or deep > DEEPEST:
+                raise _too_big()
             els.append(el)
             last.append(i)
             parent.append(up)
@@ -149,7 +185,7 @@ class Page:
             c1.append(0)
             self.by_tag.setdefault(tag, []).append(i)
             cls = el.get("class")
-            if cls:
+            if cls and len(cls) <= MOST_CLASSES:
                 for c in dict.fromkeys(cls.split()):
                     self.by_class.setdefault(c, []).append(i)
             name = el.get("id")
@@ -279,6 +315,116 @@ class Page:
             self._bag = {norm(c).casefold() for c in self.chunks if len(c) < 400}
         return self._bag
 
+    # --- tables
+
+    def grid(self, row):
+        """{column heading: cell} for a table row, counting cells that began in a row above.
+
+        {} if the row is no record (headings, or one cell across the whole table). None if this is
+        not a row, or its table has no headings.
+        """
+        if row >= len(self.els) or self.tag[row] != "tr":
+            return None
+        table = self.up_to(row, ("table",))
+        if table is None:
+            return None
+        if table not in self._grids:
+            self._grids[table] = self._lay_out(table)
+        return self._grids[table].get(row)
+
+    def up_to(self, i, tags):
+        """The closest element of these kinds around i, or i itself."""
+        while i >= 0 and self.tag[i] not in tags:
+            i = self.parent[i]
+        return i if i >= 0 else None
+
+    def _lay_out(self, table):
+        rows = [r for r in self.within(self.by_tag["tr"], table) if self.up_to(r, ("table",)) == table] \
+            if "tr" in self.by_tag else []  # fmt: skip
+        lines = self._lines(rows)
+        top = []
+        for r in rows:
+            if not self._heads(r, lines[r]):
+                break
+            top.append(lines[r])
+        names = self._names([line for line in top if len(set(line.values())) > 1])
+        if not names:
+            return {}
+        headings = {self._says(line) for line in top}
+        out = {}
+        for k, r in enumerate(rows):
+            cells = set(lines[r].values())
+            again = self._says(lines[r]) in headings
+            across = len(cells) == 1 and len(lines[r]) >= max(3, len(names) // 2)
+            out[r] = (
+                {}
+                if k < len(top) or again or across
+                else {names[n]: c for n, c in lines[r].items() if n in names}
+            )
+        return out
+
+    def _says(self, line):
+        """What the cells of a row say, each of them once however many columns it covers."""
+        return tuple(self._cell_label(c) for c in dict.fromkeys(line.values()))
+
+    def _cell_label(self, cell):
+        if cell not in self._cell_labels:
+            self._cell_labels[cell] = label(NOTE.sub("", self.text(cell)))
+        return self._cell_labels[cell]
+
+    def _heads(self, row, line):
+        inside = self.up_to(row, ("thead", "table"))
+        cells = set(line.values())
+        return (
+            self.tag[inside] == "thead" or bool(cells) and all(self.tag[c] == "th" for c in cells)
+        )
+
+    def _lines(self, rows):
+        """Which cell covers each column of each row."""
+
+        def span(cell, key):
+            n = self.els[cell].get(key) or "1"
+            return max(1, min(int(n), 1000)) if n.isdecimal() and len(n) < 5 else 1
+
+        out, held = {}, {}
+        for r in rows:
+            cells = [c for c in self.children(r) if self.tag[c] in ("td", "th")][::-1]
+            line, k, reach = {}, 0, max(held, default=-1)
+            while cells or k <= reach:
+                if self._covered + k > MOST_COVERED:
+                    raise _too_big()
+                if k in held:
+                    left, line[k] = held.pop(k)
+                    if left > 1:
+                        held[k] = (left - 1, line[k])
+                    k += 1
+                elif cells:
+                    c = cells.pop()
+                    for _ in range(span(c, "colspan")):
+                        line[k] = c
+                        if span(c, "rowspan") > 1:
+                            held[k] = (span(c, "rowspan") - 1, c)
+                        k += 1
+                else:
+                    k += 1
+            self._covered += k
+            out[r] = line
+        return out
+
+    def _names(self, top):
+        """A name for each column. Ones that share a heading also get the heading above it."""
+        said = {}
+        for line in top:
+            for n, c in line.items():
+                text = self._cell_label(c)
+                if text and text not in said.setdefault(n, []):
+                    said[n].append(text)
+        said = {n: texts for n, texts in said.items() if texts}
+        lasts = Counter(texts[-1] for texts in said.values())
+        names = {n: t[-1] if lasts[t[-1]] == 1 else " > ".join(t) for n, t in said.items()}
+        twice = Counter(names.values())
+        return {n: name for n, name in names.items() if twice[name] == 1 and len(name) <= 80}
+
     # --- embedded data
 
     def json(self):
@@ -292,7 +438,7 @@ class Page:
             if not body or len(body) > 8_000_000:
                 continue
             if "json" in kind:
-                data = _loads(body)
+                data = read_json(body)
                 if data is None:
                     continue
                 if "ld+json" in kind:
@@ -303,7 +449,7 @@ class Page:
                     name = el.get("id") or el.get("data-target") or el.get("class") or "json"
                     docs.setdefault("#" + name, data)
             elif len(body) < 3_000_000 and ("{" in body or "[" in body):
-                for m in list(ASSIGN.finditer(body))[:20]:
+                for m in islice(ASSIGN.finditer(body), 20):
                     data = _decode(body, m.end())
                     if data:
                         docs.setdefault("var " + m.group(1), data)
@@ -315,23 +461,58 @@ class Page:
         return docs
 
 
+def _too_big():
+    return ResourceError(
+        f"This page has more than {MOST_ELEMENTS:,} elements, or is built in a way that would take "
+        "far too long to read."
+    )
+
+
+def _refuse_too_many(html):
+    """Before parsing, because nothing can stop the parser once it has begun."""
+    if html.count(b"<") - html.count(b"</") > MOST_ELEMENTS:
+        raise _too_big()
+    for tag in TAG.finditer(html):
+        long = tag.end() - tag.start() > 2 * MOST_ATTRIBUTES
+        if long and len(ATTRIBUTES.findall(tag.group())) > MOST_ATTRIBUTES:
+            raise _too_big()
+
+
 _DECODER = json.JSONDecoder(strict=False)
 
 
-def _loads(text):
-    text = text.strip().removeprefix("<!--").removesuffix("-->").strip().rstrip(";")
-    text = text.removeprefix("//<![CDATA[").removesuffix("//]]>").strip()
+def read_json(text):
+    """What a JSON document says. None if it can't be read, or is nested deeper than any real one."""
     try:
-        return json.loads(text, strict=False)
+        if isinstance(text, bytes):
+            text = text.decode(json.detect_encoding(text), "replace")
+        text = text.strip().removeprefix("<!--").removesuffix("-->").strip().rstrip(";")
+        text = text.removeprefix("//<![CDATA[").removesuffix("//]]>").strip()
+        return _shallow(json.loads(text, strict=False))
     except (ValueError, RecursionError):
         return None
 
 
 def _decode(text, at):
     try:
-        return _DECODER.raw_decode(text, at)[0]
+        return _shallow(_DECODER.raw_decode(text, at)[0])
     except (ValueError, RecursionError):
         return None
+
+
+def _shallow(data):
+    """The same data, or None if following it all the way down could be more than Python can do."""
+    level = [[data]]
+    for _ in range(DEEPEST_DATA):
+        level = [
+            inner
+            for outer in level
+            for inner in (outer.values() if isinstance(outer, dict) else outer)
+            if isinstance(inner, (dict, list))
+        ]
+        if not level:
+            return data
+    return None
 
 
 def label(text) -> str:

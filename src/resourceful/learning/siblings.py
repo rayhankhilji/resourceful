@@ -15,6 +15,10 @@ def kind(segment):
     """What sort of word a piece of a URL is: number, slug, word."""
     if re.fullmatch(r"\d+", segment):
         return "9"
+    if script := re.fullmatch(r"(.+)\.(?:php|aspx?|cgi|jsp|dll)", segment):
+        return script[0]  # doc.php and act.php do different things
+    if coded := re.search(r"[-_]([a-z]{1,3})\d+$", segment):
+        return coded[1] + "9"  # shoe-a203330 is a product and shoes-c199449 is not
     if re.search(r"\d", segment):
         return "a9"
     return "a-a" if "-" in segment or "_" in segment else "a"
@@ -41,7 +45,8 @@ def alike(a, b):
                 score -= 0.3
             ka, kb = kind(sa[k]), kind(sb[k])
             if ka != kb:
-                score -= 0.3 if "9" in (ka, kb) else 0.1
+                plain = {ka, kb} <= {"a", "a-a", "a9"}
+                score -= 0.1 if plain else 0.3
     return max(score, 0)
 
 
@@ -139,58 +144,72 @@ def same_kind(around, other):
     )
 
 
+def _without_query(u):
+    return u.partition("?")[0]
+
+
+def alike_enough(page, other, around):
+    """Is it built like this page, or if not quite, does it at least print all the same labels?"""
+    built, labels = likeness(page, other), same_kind(around, other)
+    return labels >= 0.6 and built >= 0.65 or labels >= 0.95 and built >= 0.4
+
+
 def find_siblings(page, load, want=4, exclude=(), budget=9, values=None):
-    """load(url) -> Page. Returns up to `want` pages built like this one. Tries links here, then on hub pages."""
+    """load(url) -> Page. Returns up to `want` pages built like this one.
+
+    Tries the links here, then those on pages found so far and on hub pages. A page of another kind
+    is worse than none: it teaches that the wrong thing is right.
+    """
     around = surroundings(page, values or {})
     listed = peers(page)
     exclude = {page.url, *exclude}
-    seen, tried, found, poor, spent = {}, set(), [], [], 0
+    plain = not urlsplit(page.url).query
+    seen, tried, found, spent = {}, set(), [], 0
 
     def rank(source):
         for u in links(source):
-            s = alike(page.url, u)
+            # ?ref=home and the like say where a link was, so they go if this page has no query
+            extra = plain and "?" in u
+            u = _without_query(u) if extra else u
+            s = alike(page.url, u) - 0.1 * extra
             if s >= 0.5 and u not in exclude:
-                seen[u] = max(
-                    seen.get(u, 0), s + (listed[u] if source is page and u in listed else 0)
-                )
+                bonus = listed.get(u, 0) if source is page else 0
+                seen[u] = max(seen.get(u, 0), s + bonus)
+
+    def fetch(u):
+        nonlocal spent
+        tried.add(u)
+        spent += 1
+        try:
+            return load(u)
+        except Exception:  # noqa: BLE001 - a page that can't be read is no help, whatever the reason
+            return None
 
     def test():
-        nonlocal spent
-        ranked = sorted((u for u in seen if u not in tried), key=lambda u: -seen[u])
-        top = [u for u in ranked if seen[u] >= seen[ranked[0]] - 0.05] if ranked else []
-        # spread over the links rather than taking neighbours, which are often near-copies
-        for u in top[:: max(1, len(top) // (want + 2))]:
-            if len(found) >= want or spent >= budget:
+        while len(found) < want and spent < budget:
+            ranked = sorted((u for u in seen if u not in tried), key=lambda u: -seen[u])
+            top = [u for u in ranked if seen[u] >= seen[ranked[0]] - 0.05]
+            if not top:
                 return
-            tried.add(u)
-            spent += 1
-            try:
-                other = load(u)
-            except Exception:
-                continue
-            if likeness(page, other) >= 0.3:
-                fits = same_kind(around, other)
-                (found if fits >= 0.6 else poor).append(other)
+            # spread over the links rather than taking neighbours, which are often near-copies
+            for u in top[:: max(1, len(top) // (want + 2))]:
+                if len(found) >= want or spent >= budget:
+                    return
+                other = fetch(u)
+                if other and other.url not in exclude and alike_enough(page, other, around):
+                    exclude.add(other.url)
+                    found.append(other)
+                    rank(other)
 
     rank(page)
     test()
-    if len(found) < want:  # a hub: the parent address, or a link whose text sounds like a list
-        parts = urlsplit(page.url)
-        path = [x for x in parts.path.split("/") if x]
-        hubs = [
-            f"{parts.scheme}://{parts.netloc}/" + "/".join(path[:k]) + ("/" if k else "")
-            for k in range(len(path) - 1, -1, -1)
-        ]
-        near = [u for u in links(page) if urlsplit(u).netloc == parts.netloc and u not in seen]
-        for u in dict.fromkeys(hubs[:3] + near[:0]):
-            if len(found) >= want or spent >= budget:
-                break
-            if u == page.url:
-                continue
-            spent += 1
-            try:
-                rank(load(u))
-            except Exception:
-                continue
+    parts = urlsplit(page.url)
+    path = [x for x in parts.path.split("/") if x]
+    for k in range(len(path) - 1, max(-1, len(path) - 4), -1):  # the addresses above this one
+        hub = f"{parts.scheme}://{parts.netloc}/" + "/".join(path[:k]) + ("/" if k else "")
+        if len(found) >= want or spent >= budget:
+            break
+        if hub not in exclude and (other := fetch(hub)):
+            rank(other)
             test()
     return found

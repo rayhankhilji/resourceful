@@ -5,6 +5,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from PIL import Image
 
+from resourceful.lib import net
+
 
 def picture(seed: int, size=(800, 600), fmt="JPEG") -> bytes:
     """Smooth random picture: different seeds look different, the same seed looks the same."""
@@ -46,4 +48,5 @@ def site():
 @pytest.fixture(autouse=True)
 def sandbox(tmp_path, monkeypatch):
     monkeypatch.setenv("RESOURCEFUL_DIR", str(tmp_path / "out"))
+    monkeypatch.setattr(net, "LOCAL_TOO", True)  # the tests' website is on this machine
     monkeypatch.delenv("RESOURCEFUL_COOKIES", raising=False)
