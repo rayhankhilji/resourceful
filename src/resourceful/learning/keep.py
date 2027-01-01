@@ -18,7 +18,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 from pydantic import TypeAdapter
 
-from ..lib.net import web_url, write
+from ..lib.net import patiently, web_url, write
 from ..registry import Blocked, ResourceError
 from .load import MOST_KEPT, Loader, heft, secret_in, site
 from .mend import (
@@ -224,7 +224,7 @@ class Notes:
         about, file = f"{recipe.made} {recipe.like}", private(f"{recipe.name}.json")
         with suppress(OSError, ValueError):
             if file.stat().st_size <= LARGEST:
-                notes = _notes().validate_json(file.read_bytes(), strict=True)
+                notes = _notes().validate_json(patiently(file.read_bytes), strict=True)
                 fine = not _facts_wrong(notes.facts, {"like": recipe.like, "rows": recipe.rows})
                 fine &= all(_same_kind(recipe, f) for f in notes.facts)
                 if notes.recipe == about and fine:
