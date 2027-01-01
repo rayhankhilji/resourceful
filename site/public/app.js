@@ -2,40 +2,102 @@ const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => 
 const make = (tag, props = {}, ...kids) => { const el = Object.assign(document.createElement(tag), props); el.append(...kids); return el; };
 const { gallery, checks, transcript, frames } = window.DATA;
 
-// The tools. Same weights and same word matching as src/resourceful/search.py.
-const { objects, tools } = window.TOOLS;
-const IGNORED = new Set("a an and any for from get i in is it me my need of on or the to want with find show please can you use using tool mcp server all what how this that do".split(" "));
-const VAGUE = new Set("make create control manage work look edit read write open check run add search list website file data app page".split(" "));
-const SAME = { picture: "image", photo: "image", pic: "image", docs: "documentation", doc: "documentation", movie: "video", clip: "video", db: "database", postgres: "postgresql", spreadsheet: "excel", xlsx: "excel", docx: "word", webpage: "page", k8s: "kubernetes", repo: "repository", ticket: "issue", diagrams: "diagram", mail: "email", graph: "chart", plot: "chart", forecast: "weather", stock: "stocks", accessible: "accessibility", a11y: "accessibility", songs: "music", song: "music" };
+// The tools, found the way src/resourceful/search.py and meaning.py find them: one judge counts shared words,
+// the other compares meanings. Meanings are 1.7 MB, so they wait until someone wants to search.
+const { objects, tools, words: { ignored, vague, same } } = window.TOOLS;
+const IGNORED = new Set(ignored.split(" ")), VAGUE = new Set(vague.split(" ")), SAME = new Map(Object.entries(same));
 const terms = text => new Set((text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter(w => !IGNORED.has(w)).map(w => {
-  w = SAME[w] ?? w;
+  w = SAME.get(w) ?? w;
   if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) w = w.slice(0, -1);
-  return SAME[w] ?? w;
+  return SAME.get(w) ?? w;
 }));
-const seenIn = new Map();
-for (const t of tools) {
-  const ours = t.group === "Built in";
-  t.weights = new Map();
-  for (const [weight, text] of ours ? [[4, t.name.replaceAll("_", " ")], [3, t.more], [1.5, t.about], [1.5, t.also]] : [[4, t.name.replace(/mcp|server/g, " ")], [3, t.about], [1, t.group], [.8, t.also]])
-    for (const w of terms(text)) t.weights.set(w, Math.max(t.weights.get(w) ?? 0, weight * (ours ? 2.2 : 1)));
-  for (const w of t.weights.keys()) seenIn.set(w, (seenIn.get(w) ?? 0) + 1);
-}
+const isOurs = t => t.group === "Built in";
+const plainName = t => isOurs(t) ? t.name.replaceAll("_", " ") : t.name.replaceAll("mcp", " ").replaceAll("server", " ");
+// How much each word counts for each tool, and how many tools have it.
+const weigh = (asks = []) => {
+  const seenIn = new Map(), weights = tools.map((t, i) => {
+    const found = new Map(), asked = asks[i]?.[1].split(" ") ?? [], name = terms(plainName(t));
+    const texts = isOurs(t) ? [[4, name], [3, terms(t.more)], [1.5, terms(`${t.about} ${t.also}`)], [1.5, asked]]
+      : [[4, name], [3, terms(t.about)], [1, terms(t.group)], [.8, t.also.split(" ")], [2, asked]];
+    for (const [weight, list] of texts)
+      for (const w of list) found.set(w, Math.max(found.get(w) ?? 0, weight * (isOurs(t) ? 1.3 : 1)));
+    for (const w of found.keys()) seenIn.set(w, (seenIn.get(w) ?? 0) + 1);
+    return found;
+  });
+  return { seenIn, weights };
+};
+let byWords = weigh(), byMeaning;
+const inflate = response => new Response(response.body.pipeThrough(new DecompressionStream("deflate"))).arrayBuffer();
+const loadMeanings = async () => {
+  const [asks, packed] = await Promise.all(["/asks.json", "/meaning.bin"].map(async path => {
+    const response = await fetch(path);
+    if (!response.ok) throw new Error(response.status);
+    return path.endsWith("json") ? response.json() : inflate(response);
+  }));
+  const text = (from, size) => new TextDecoder().decode(new Uint8Array(packed, from, size));
+  const head = JSON.parse(text(0, 100)), { width } = head, start = 100 + head.words;
+  const owners = asks.flatMap(([count], i) => Array(count).fill(i));
+  if (asks.length !== tools.length || owners.length !== head.known) throw new Error("Made for other tools");
+  const pieces = new Map(text(100, head.words).split("\n").map((piece, i) => [piece, i])), longest = Math.max(...[...pieces.keys()].map(p => p.length));
+  const table = new Int8Array(packed, start, head.pieces * width), known = new Int8Array(packed, start + table.length);
+  // Longest known piece first. A word with an unknown part is left out.
+  const split = text => (text.toLowerCase().normalize("NFD").replace(/\p{Mn}/gu, "").match(/[\p{L}\p{N}]+|[^\p{L}\p{N}\s]/gu) ?? []).flatMap(word => {
+    const parts = [];
+    for (let from = 0, to; from < word.length; from = to) {
+      for (to = Math.min(word.length, from + longest); to > from; to--) {
+        const piece = pieces.get((from ? "##" : "") + word.slice(from, to));
+        if (piece !== undefined) { parts.push(piece); break; }
+      }
+      if (to === from) return [];
+    }
+    return parts;
+  });
+  const unit = v => { const size = Math.hypot(...v) || 1; return v.map(x => x / size); };
+  const row = (numbers, i) => Array.from(numbers.subarray(i * width, (i + 1) * width));
+  const vector = text => unit(split(text).reduce((sum, i) => sum.map((x, n) => x + table[i * width + n]), Array(width).fill(0)));
+  const alike = (a, b) => a.reduce((sum, x, n) => sum + x * b[n], 0);
+  const asked = owners.map((_, i) => unit(row(known, i)));
+  const abouts = tools.map(t => vector(`${plainName(t)}. ${t.about} ${isOurs(t) ? t.also : t.group}`));
+  byWords = weigh(asks);
+  byMeaning = query => {
+    const meant = vector(query), closest = Array(tools.length).fill(0);
+    asked.forEach((ask, i) => { closest[owners[i]] = Math.max(closest[owners[i]], alike(ask, meant)); });
+    return closest.map((ask, i) => ask + .5 * alike(abouts[i], meant));
+  };
+};
+// Best first, with scores. Until the meanings are here, only tools that share a word.
 const match = query => {
-  const asked = [...terms(query)], scored = tools.map(t => {
-    const hits = asked.filter(w => t.weights.has(w));
-    return [hits.reduce((s, w) => s + t.weights.get(w) * Math.log(1 + tools.length / seenIn.get(w)) * (VAGUE.has(w) ? .4 : 1), 0) * hits.length / asked.length, t];
-  }).filter(([s]) => s).sort((a, b) => b[0] - a[0] || (a[1].name < b[1].name ? -1 : 1));
-  return scored.filter(([s]) => s >= scored[0][0] * .25).slice(0, 5).map(([, t]) => t);
+  const asked = [...terms(query)], { seenIn, weights } = byWords;
+  const shared = weights.map(found => {
+    const hits = asked.filter(w => found.has(w));
+    return hits.reduce((sum, w) => sum + found.get(w) * Math.log(1 + tools.length / seenIn.get(w)) * (VAGUE.has(w) ? .4 : 1), 0) * hits.length / (asked.length || 1);
+  });
+  const top = Math.max(...shared), meant = byMeaning?.(query);
+  const scored = tools.map((t, i) => [t, (meant?.[i] ?? 0) + .8 * shared[i] / (top + 8) + (isOurs(t) ? .05 : 0)])
+    .filter((_, i) => meant || shared[i]).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  return scored.filter(([, score]) => score >= scored[0][1] * .6);
+};
+const find = query => {
+  const exact = tools.find(t => t.name === query);
+  return exact ? [exact] : match(query).map(([t]) => t);
 };
 const PICTURES = [[/video|youtube/, "reel"], [/image|icon/, "camera"], [/document/, "page"], [/brand|app_store/, "shop"], [/page|site|web/, "glass"]];
-const picture = t => t.group === "Built in" ? PICTURES.find(([p]) => p.test(t.name))?.[1] ?? "key" : objects[t.group];
+const picture = t => isOurs(t) ? PICTURES.find(([p]) => p.test(t.name))?.[1] ?? "key" : objects[t.group];
 const found = $("#found"), count = $("#count"), more = $("#more"), ask = $("#ask");
-let group = "Built in", everything = false;
+let group = "Built in", everything = false, loading = false, failed = false;
+const prepare = async () => {
+  if (loading || byMeaning) return;
+  loading = true;
+  failed = await loadMeanings().then(() => false, () => true);
+  loading = false;
+  if (ask.q.value.trim()) draw();
+};
 const draw = () => {
-  const query = ask.q.value.trim(), matching = query ? match(query) : tools.filter(t => t.group === group), few = innerWidth < 600 ? 5 : 9;
+  const query = ask.q.value.trim(), matching = query ? find(query) : tools.filter(t => t.group === group), few = innerWidth < 600 ? 5 : 9;
   const shown = query || everything ? matching : matching.slice(0, few);
+  if (query && !failed) prepare();
   $$("#groups button").forEach(b => b.setAttribute("aria-pressed", !query && b.dataset.group === group));
-  count.textContent = query ? (matching.length ? "What your agent would see" : "Nothing for that. Try other words, or suggest a tool on GitHub.") : `${group}, ${matching.length} tools`;
+  count.textContent = query ? (loading ? "Searching…" : matching.length ? (byMeaning ? "What your agent would see" : "Closest matches") : "Nothing for that. Try other words, or suggest a tool on GitHub.") : `${group}, ${matching.length} tools`;
   more.hidden = shown.length === matching.length;
   more.textContent = `Show all ${matching.length}`;
   found.replaceChildren(...shown.map(t => {
@@ -52,6 +114,7 @@ $("#groups").append(...Object.entries(objects).map(([name, object]) => {
 }));
 ask.onsubmit = e => e.preventDefault();
 ask.oninput = draw;
+ask.q.onfocus = prepare;
 more.onclick = () => { everything = true; draw(); };
 $$(".hero > a").forEach(a => a.addEventListener("click", () => pick(a.dataset.group)));
 draw();
@@ -129,7 +192,7 @@ const load = async path => {
   const response = await fetch(`${HOME}/${path}`);
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(response.status);
-  return new Response(response.body.pipeThrough(new DecompressionStream("deflate"))).arrayBuffer();
+  return inflate(response);
 };
 const list = async word => {
   const wanted = key(word), raw = await load(`words/${wanted % SHARDS}.bin`);
