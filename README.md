@@ -72,6 +72,8 @@ same things from every page like it, with no AI involved.
  "want": {"title": "Hyper Text Coffee Pot Control Protocol (HTCPCP/1.0)", "date": "1 April 1998"}}
 ```
 
+From the command line, put the same JSON in quotes after `resourceful use learn_site --json`.
+
 - **It tests itself first.** It tries the new tool on other pages of the site and shows your agent what
   it read.
 - **It says when it isn't sure.** It reads the label next to a value, not just its position. If the
