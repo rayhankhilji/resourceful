@@ -30,9 +30,10 @@ class Model:
 
     def split(self, text: str) -> list[int]:
         """Longest known piece first, as the model was trained."""
-        plain = "".join(
-            c for c in unicodedata.normalize("NFD", text.lower()) if unicodedata.category(c) != "Mn"
-        )
+        plain = text.lower()
+        if not plain.isascii():
+            letters = unicodedata.normalize("NFD", plain)
+            plain = "".join(c for c in letters if unicodedata.category(c) != "Mn")
         found = []
         for word in re.findall(r"[^\W_]+|[^\w\s]|_", plain):
             start, parts = 0, []

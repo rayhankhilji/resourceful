@@ -2,7 +2,10 @@
 
 import dataclasses
 import json
+import re
+import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import anyio
@@ -50,6 +53,35 @@ def test_agreement_covers_one_release_only(tool):
     assert not catalogue.is_allowed(dataclasses.replace(tool, integrity="sha512-new"))
     catalogue.forget(tool)
     assert not catalogue.is_allowed(tool)
+
+
+def test_two_agents_can_get_a_yes_at_the_same_moment(tool):
+    others = [dataclasses.replace(tool, name=f"tool-{n}") for n in range(40)]
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(catalogue.allow, others))
+    assert all(map(catalogue.is_allowed, others))
+
+
+def test_an_old_node_is_named_before_anything_is_downloaded(tool, monkeypatch):
+    old = subprocess.CompletedProcess([], 0, stdout="v22.24.0\n")
+    monkeypatch.setattr(runner.subprocess, "run", lambda *a, **k: old)
+    with pytest.raises(
+        ResourceError, match=r"needs Node.js 24 or newer. This computer has v22.24.0"
+    ):
+        runner._check_node(dataclasses.replace(tool, node=24), "node")
+    runner._check_node(dataclasses.replace(tool, node=22), "node")
+
+
+@pytest.mark.parametrize(("screen", "user", "added"), [
+    (":0", 0, []), ("", 1000, ["--headless"]), ("", 0, ["--headless", "--chromeArg=--no-sandbox"]),
+])  # fmt: skip
+def test_browsers_are_told_when_there_is_no_screen(tool, monkeypatch, screen, user, added):
+    monkeypatch.setattr(runner.sys, "platform", "linux")
+    monkeypatch.setenv("DISPLAY", screen)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setattr(runner.os, "geteuid", lambda: user, raising=False)
+    told = dataclasses.replace(tool, no_screen=("--headless", "--chromeArg=--no-sandbox"))
+    assert runner._unseen(told) == added
 
 
 def test_find_then_list_then_call(tool):
@@ -160,9 +192,13 @@ def test_every_entry_is_pinned_and_credited():
         assert t.kind in ("npm", "pypi")
         assert t.version[0].isdigit()
         assert t.integrity.startswith(("sha512-", "sha256:", "sha1-")), t.name
-        assert t.source.startswith("https://"), t.name
+        assert re.match(r"https://[\w-]+(\.[\w-]+)+/?", t.source), t.name
         assert t.about.endswith((".", "…", "?", "!")), t.name
-        assert t.kind == "npm" or t.wheel.startswith("https://files.pythonhosted.org/")
+        assert (
+            all(re.fullmatch(r"sha256:\w{64}", s) for s in t.integrity.split()) or t.kind == "npm"
+        )
+        assert not t.wheel or t.wheel.startswith("https://files.pythonhosted.org/")
+        assert re.search("MIT|Apache|BSD|ISC|Unlicense|CC0", t.license), t.name
 
 
 @pytest.mark.parametrize(("need", "expected"), [

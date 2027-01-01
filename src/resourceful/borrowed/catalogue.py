@@ -31,11 +31,23 @@ class Tool:
     settings: dict[str, bool] = field(default_factory=dict)  # name -> required
     advertises: tuple[str, ...] = ()
     wheel: str = ""
+    license: str = "MIT"
+    example: tuple[str, ...] = ()  # only command-line programs have one
+    needs: tuple[str, ...] = ()  # other programs that have to be on this computer
+    extras: str = ""
+    python: str = "3.12"
+    no_screen: tuple[str, ...] = ()  # extra arguments on a computer without one, such as a server
+    node: int = 0  # the oldest Node.js it works with, when that is a recent one
 
     @property
     def folder(self) -> Path:
         safe = self.name.replace("@", "").replace("/", "--")
         return home() / "borrowed" / f"{self.kind}-{safe}-{self.version}"
+
+    @property
+    def usage(self) -> str:
+        """A typical use of a command-line program."""
+        return json.dumps({"args": self.example}, ensure_ascii=False)
 
     def offers(self) -> list[dict[str, Any]] | None:
         """The functions it listed the last time it ran, if it ever has."""
@@ -67,41 +79,34 @@ def released_before() -> str:
 def all_tools() -> dict[str, Tool]:
     tools = {}
     for row in _file()["tools"]:
-        row = row | {k: tuple(row.get(k, ())) for k in ("args", "advertises")}
+        row = row | {
+            k: tuple(row.get(k, ()))
+            for k in ("args", "advertises", "example", "needs", "no_screen")
+        }
         tools[row["name"]] = Tool(**row)
     return tools
 
 
-def _choices() -> Path:
-    return home() / "allowed.json"
-
-
-def _allowed() -> dict[str, str]:
-    try:
-        return json.loads(_choices().read_text("utf-8"))
-    except (OSError, ValueError):
-        return {}
+def _yes(tool: Tool) -> Path:
+    """A file for each agreement, so two agents answering at once can't undo each other."""
+    return home() / "allowed" / tool.folder.name
 
 
 def is_allowed(tool: Tool) -> bool:
     """Agreement covers one release. A new version asks again."""
-    return _allowed().get(tool.name) == tool.integrity
+    try:
+        return _yes(tool).read_text("utf-8") == tool.integrity
+    except OSError:
+        return False
 
 
 def allow(tool: Tool) -> None:
-    _save(_allowed() | {tool.name: tool.integrity})
+    _yes(tool).parent.mkdir(parents=True, exist_ok=True)
+    _yes(tool).write_text(tool.integrity, "utf-8")
 
 
 def forget(tool: Tool) -> None:
-    _save({name: pin for name, pin in _allowed().items() if name != tool.name})
-
-
-def _save(allowed: dict[str, str]) -> None:
-    file = _choices()
-    file.parent.mkdir(parents=True, exist_ok=True)
-    new = file.with_suffix(".new")
-    new.write_text(json.dumps(allowed, indent=2), "utf-8")
-    new.replace(file)
+    _yes(tool).unlink(missing_ok=True)
 
 
 def question(tool: Tool) -> str:
@@ -111,5 +116,5 @@ def question(tool: Tool) -> str:
         f"Let your agent use {tool.name}{by}? {tool.about} "
         f"It's other people's open source code ({tool.source}), which Resourceful has not tested. "
         f"It will run on this computer with the same access to your files and the internet that "
-        f"you have. Version {tool.version}, MIT licensed."
+        f"you have. Version {tool.version}, {tool.license} licensed."
     )

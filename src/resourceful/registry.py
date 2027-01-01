@@ -234,12 +234,17 @@ def _use_borrowed(tool: catalogue.Tool, function: str | None, params: dict) -> d
 
     if not catalogue.is_allowed(tool):
         raise NotAllowed(tool)
+    if tool.example:
+        if function:
+            raise ResourceError(f"{tool.name} has no functions. It takes args: {tool.usage}")
+        return runner.program(tool, params)
     if function:
         return runner.call(tool, function, params)
     offers = runner.functions(tool)
     return {
         "next": f"Call use with name {tool.name}/FUNCTION and its params. ? means optional.",
         "functions": "\n".join(runner.summary(f) for f in offers),
+        "folder": f"{tool.folder / 'work'} (where it is, if it names a file without its folder)",
     }
 
 

@@ -4,6 +4,7 @@ Two judges score every tool. One counts shared words, where rare words matter mo
 meanings, against sentences written in advance for each tool: the ways people ask for what it does.
 """
 
+import functools
 import math
 import re
 from collections.abc import Iterable
@@ -52,16 +53,19 @@ _SAME = {
 }  # fmt: skip
 
 
+@functools.cache
+def _plain(word: str) -> str:
+    """One spelling for a word that has many, or nothing if it says nothing."""
+    if word in _IGNORED:
+        return ""
+    word = _SAME.get(word, word)
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        word = word[:-1]
+    return _SAME.get(word, word)
+
+
 def words(text: str) -> list[str]:
-    found = []
-    for word in re.findall(r"[a-z0-9]+", text.lower()):
-        if word in _IGNORED:
-            continue
-        word = _SAME.get(word, word)
-        if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
-            word = word[:-1]
-        found.append(_SAME.get(word, word))
-    return found
+    return [*filter(None, map(_plain, re.findall(r"[a-z0-9]+", text.lower())))]
 
 
 @dataclass(frozen=True)

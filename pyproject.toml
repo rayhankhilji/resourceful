@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "resourceful"
 version = "0.4.0"
-description = "The 10% your agent can't do: 334 tools through one open source MCP server and CLI."
+description = "The 10% your agent can't do: 769 tools through one open source MCP server and CLI."
 readme = "README.md"
 license = "MIT AND MPL-2.0"  # MPL for lib/suffixes.txt.gz, the public suffix list
 license-files = ["LICENSE"]

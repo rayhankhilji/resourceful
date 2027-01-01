@@ -1,6 +1,11 @@
 """Build the tool catalogue from what npm and PyPI publish. Downloads and runs no package.
 
-python catalog/choose.py npm.json reg.json OUT.json [how_many]
+python scripts/catalogue/choose.py npm.json reg.json [--review]
+
+picks.json       what we chose: category, then where it is published, then names
+descriptions.json  what each does, in our words
+details.json     what reading the published page can't tell us reliably: how to start a server, and for
+                 a command-line program its command, example, needs, settings and extras
 """
 
 import json
@@ -15,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 # Two weeks for a hijacked release to be noticed before we would pin it.
-BEFORE = (datetime.now(UTC) - timedelta(days=14)).isoformat()
+BEFORE = (datetime.now(UTC) - timedelta(days=14)).date().isoformat()
 # Not in an all-purpose toolbox: moving money, attacking things, dodging bot checks, bulk posting.
 UNWANTED = re.compile(
     r"wallet|crypto|blockchain|solana|ethereum|bitcoin|web3|defi\b|\bnft|on-?chain|trading|trader|"
@@ -45,7 +50,24 @@ PLACEHOLDER = re.compile(
     r"your|<|>|\$|\{|xxx|path/|\.\.\.|example|C:|^/|key|token|secret|@latest$", re.IGNORECASE
 )
 ENV_NAME = re.compile(r'"([A-Z][A-Z0-9_]{2,60})"\s*:\s*"')
+# Files that fit the Python we install, on the computers people have.
+WHEEL = re.compile(
+    r"-(py2\.py3|py3|cp312|cp3\d+-abi3)-.*(none-any|manylinux\S*_(x86_64|aarch64)|macosx_\S+|win_(amd64|arm64))"
+    r"\.whl$"
+)
 TOOL_NAME = re.compile(r"`([a-z][a-z0-9]*(?:[_-][a-z0-9]+){1,5})(?:\([^`]*\))?`")
+# Open source that anyone may use for anything. Copyleft is fine too, but is left for later.
+FREE = re.compile(
+    r"MIT|MIT-0|Apache-2\.0|BSD-[23]-Clause|ISC|0BSD|Unlicense|BlueOak-1\.0\.0|CC0-1\.0|Zlib|PSF-2\.0"
+)
+SPELLINGS = {
+    "mit license": "MIT", "the mit license": "MIT", "apache 2.0": "Apache-2.0", "apache 2": "Apache-2.0",
+    "apache-2": "Apache-2.0", "apache2": "Apache-2.0", "apache license 2.0": "Apache-2.0",
+    "apache license, version 2.0": "Apache-2.0", "apache license version 2.0": "Apache-2.0",
+    "apache software license": "Apache-2.0", "bsd": "BSD-3-Clause", "bsd license": "BSD-3-Clause",
+    "bsd 3-clause": "BSD-3-Clause", "3-clause bsd": "BSD-3-Clause", "bsd 3-clause license": "BSD-3-Clause",
+    "isc license": "ISC", "isc license (iscl)": "ISC", "the unlicense (unlicense)": "Unlicense",
+}  # fmt: skip
 INSTALL_SCRIPTS = {"preinstall", "install", "postinstall"}
 
 
@@ -61,6 +83,15 @@ def fetch(url: str) -> dict | None:
             pass
         time.sleep(2 * (attempt + 1))
     return None
+
+
+def licence(text: str | None) -> str | None:
+    """Its short name if it is one we borrow under."""
+    text = (text or "").strip()
+    text = SPELLINGS.get(text.lower(), text).strip("()")
+    parts = re.split(r" (?:OR|AND) ", text)
+    enough = any if " OR " in text else all
+    return text if enough(FREE.fullmatch(p) for p in parts) else None
 
 
 def command_name(package: str, names: list[str]) -> str:
@@ -95,20 +126,71 @@ def documented(readme: str, package: str, command: str) -> dict | None:
 
 
 def with_start(item: dict, readme: str) -> dict | str:
-    start = documented(readme, item["name"], item["command"])
-    if not start:
-        # The registry entry is the author's own too, when it needs no arguments.
-        if not item["listed"] or item["has_args"]:
-            return "start not documented"
-        start = {"args": [], "settings": [], "tools": []}
+    ours = item["details"]
+    start = None if "example" in ours else documented(readme, item["name"], item["command"])
+    # The registry entry is the author's own too, when it needs no arguments.
+    if not start and not ours and (not item["listed"] or item["has_args"]):
+        return "start not documented"
+    start = start or {"args": [], "settings": [], "tools": []}
     declared = {v["name"]: bool(v.get("isRequired")) for v in item.pop("env") if v.get("name")}
     item.pop("has_args")
-    return item | start | {"settings": {n: False for n in start["settings"]} | declared}
+    return item | start | {"settings": {n: False for n in start["settings"]} | declared} | ours
 
 
-def newest(times: dict[str, str]) -> str | None:
-    old_enough = [(t, v) for v, t in times.items() if t < BEFORE and re.fullmatch(r"[\d.]+", v)]
-    return max(old_enough)[1] if old_enough else None
+def node_for(range_: str | None) -> int:
+    """The oldest Node.js it says it works with, if that isn't an old one everybody has."""
+    lowest = []
+    for way in (range_ or "").split("||"):
+        found = re.search(r"(?:>=?|\^|~|=|^)\s*v?(\d+)", way.strip())
+        lowest.append(int(found[1]) if found else 0)
+    return min(lowest) if min(lowest) > 20 else 0
+
+
+def python_for(range_: str | None) -> str | None:
+    """The Python to give it: the usual one, or a newer one if it insists."""
+    for minor in (12, 13, 14):
+        rules = re.findall(r"(>=|<=|<|>|~=)\s*3\.(\d+)(\.\d+)?", range_ or "")
+        fits = {
+            ">=": int.__ge__,
+            "~=": int.__ge__,
+            ">": int.__ge__,
+            "<": int.__lt__,
+            "<=": int.__le__,
+        }
+        if all(
+            fits[sign](minor, int(n) + (sign == "<" and bool(patch))) for sign, n, patch in rules
+        ):
+            return f"3.{minor}"
+    return None
+
+
+def address(repository: dict | str | None) -> str:
+    found = repository.get("url", "") if isinstance(repository, dict) else repository or ""
+    return re.sub(r"^(github:)?(?=[\w-]+/[\w.-]+$)", "github.com/", found)
+
+
+def code_home(info: dict) -> str:
+    """Where its code lives, or else its website."""
+    links = [*(info.get("project_urls") or {}).values(), info.get("home_page") or ""]
+    code = [
+        u for u in links if re.match(r"https?://(www\.)?(github|gitlab|codeberg)\.\w+/[^/]+/.", u)
+    ]
+    found = (code or [u for u in links if u] or [f"https://pypi.org/project/{info['name']}/"])[0]
+    return re.sub(r"(github\.com/[^/]+/[^/#?]+).*", r"\1", found)
+
+
+def newest(times: dict[str, str], latest: str = "") -> str | None:
+    """The highest finished version that is old enough. Not the last one by date: that may be a
+    repair to an old version. And nothing above what its makers call the latest."""
+
+    def order(version: str) -> tuple[int, ...]:
+        return tuple(int(n) for n in version.split("."))
+
+    plain = re.compile(r"\d+(\.\d+)*")
+    fine = [v for v, t in times.items() if t < BEFORE and plain.fullmatch(v)]
+    if plain.fullmatch(latest):
+        fine = [v for v in fine if order(v) <= order(latest)]
+    return max(fine, key=order, default=None)
 
 
 def pin_npm(item: dict) -> dict | str:
@@ -116,12 +198,14 @@ def pin_npm(item: dict) -> dict | str:
     if not about:
         return "not found"
     versions = about.get("versions", {})
-    version = newest({v: t for v, t in about.get("time", {}).items() if v in versions})
+    times = {v: t for v, t in about.get("time", {}).items() if v in versions}
+    version = newest(times, about.get("dist-tags", {}).get("latest", ""))
     if not version:
         return "too new"
     release = versions[version]
-    if release.get("license") != "MIT":
-        return "not MIT"
+    free = licence(release["license"] if isinstance(release.get("license"), str) else "")
+    if not free:
+        return f"licence {release.get('license')}"
     if INSTALL_SCRIPTS & set(release.get("scripts") or {}) or release.get("hasInstallScript"):
         return "runs scripts on install"
     if release.get("deprecated"):
@@ -134,10 +218,21 @@ def pin_npm(item: dict) -> dict | str:
     author = release.get("author") or {}
     pinned = item | {
         "version": version,
+        "license": free,
         "command": command_name(item["name"], list(commands)),
         "integrity": release["dist"]["integrity"],
         "author": author.get("name", "") if isinstance(author, dict) else str(author),
+        "node": node_for((release.get("engines") or {}).get("node"))
+        if isinstance(release.get("engines"), dict)
+        else 0,
+        "repo": item["repo"]
+        or address(release.get("repository"))
+        or release.get("homepage")
+        or f"npmjs.com/package/{item['name']}",
+        "desc": about.get("description") or "",
     }
+    if item["details"].get("command", pinned["command"]) not in commands:
+        return "has no such command"
     return with_start(pinned, about.get("readme") or "")
 
 
@@ -157,23 +252,33 @@ def pin_pypi(item: dict) -> dict | str:
     if not release:
         return "not found"
     info = release["info"]
-    licence = (info.get("license_expression") or info.get("license") or "").strip()
-    classifiers = info.get("classifiers") or []
-    if licence.split("\n")[0] not in ("MIT", "MIT License") and not (
-        not licence and any("MIT License" in c for c in classifiers)
-    ):
-        return "not MIT"
-    wheels = [f for f in release["urls"] if f["filename"].endswith("-none-any.whl")]
+    named = [c.split(" :: ")[-1] for c in info.get("classifiers") or [] if c.startswith("License")]
+    named = [licence(c) for c in named if c != "OSI Approved"]
+    first = (info.get("license") or "").strip().split("\n")[0]
+    free = licence(info.get("license_expression")) or licence(first)
+    if not free and not info.get("license_expression") and named and all(named):
+        free = named[0]
+    if not free:
+        return f"licence {info.get('license_expression') or first[:40] or named}"
+    wheels = [f for f in release["urls"] if WHEEL.search(f["filename"])]
     if not wheels:
-        return "no plain wheel"
+        return "nothing ready-made"
+    plain = [f for f in wheels if f["filename"].endswith("-none-any.whl")][:1]
     pinned = item | {
         "version": version,
+        "license": free,
         "command": item["name"],
-        "wheel": wheels[0]["url"],
-        "integrity": "sha256:" + wheels[0]["digests"]["sha256"],
+        # One file for every computer, or one for each kind.
+        "wheel": plain[0]["url"] if plain else "",
+        "integrity": " ".join("sha256:" + f["digests"]["sha256"] for f in plain or wheels),
         "author": info.get("author") or (info.get("author_email") or "").split("<")[0].strip(' "'),
+        "repo": item["repo"] or code_home(info),
+        "desc": info.get("summary") or "",
     }
-    return with_start(pinned, info.get("description") or "")
+    python = python_for(info.get("requires_python"))
+    if not python:
+        return f"needs Python {info['requires_python']}"
+    return with_start(pinned, info.get("description") or "") | {"python": python}
 
 
 def candidates(npm: dict, listed: list[dict]) -> tuple[list[dict], list[dict]]:
@@ -181,7 +286,11 @@ def candidates(npm: dict, listed: list[dict]) -> tuple[list[dict], list[dict]]:
     chosen = []
     for p in npm.values():
         about = f"{p['name']} {p['desc']} {' '.join(p['kw'] or [])}"
-        if p["license"] != "MIT" or not p["repo"] or not SERVER.search(f"{p['name']} {p['desc']}"):
+        if (
+            not licence(p["license"])
+            or not p["repo"]
+            or not SERVER.search(f"{p['name']} {p['desc']}")
+        ):
             continue
         if UNWANTED.search(about) or NOT_TOOLS.search(f"{p['name']} {p['desc']}"):
             continue
@@ -240,8 +349,8 @@ def credits(rows: list[dict]) -> str:
         "# Borrowed tools",
         "",
         (
-            f"{len(rows)} open source tools by other people, all MIT licensed by their authors. "
-            "Resourceful doesn't contain their code: each is downloaded from npm or PyPI, at the exact "
+            f"{len(rows)} open source tools by other people, each under a licence that lets "
+            "anyone use it for anything. Resourceful doesn't contain their code: each is downloaded from npm or PyPI, at the exact "
             "release listed here, the first time you agree to use it. We chose them by reading what "
             "their authors publish. We have not tested them all or reviewed their code."
         ),
@@ -253,13 +362,14 @@ def credits(rows: list[dict]) -> str:
             "",
             f"## {group}",
             "",
-            "| Tool | What it does | By | Release |",
-            "|---|---|---|---|",
+            "| Tool | What it does | By | Licence | Release |",
+            "|---|---|---|---|---|",
         ]
         for r in (r for r in rows if r["category"] == group):
             about = r["about"].replace("|", "\\|")
             lines.append(
-                f"| [{r['name']}]({r['source']}) | {about} | {r['author'] or '-'} | {r['version']} |"
+                f"| [{r['name']}]({r['source']}) | {about} | {r['author'] or '-'} | "
+                f"{r.get('license', 'MIT')} | {r['version']} |"
             )
     return "\n".join(lines) + "\n"
 
@@ -273,11 +383,18 @@ def main() -> None:
         for c in everything.values():
             print(c["downloads"], c["name"], "|", c["desc"][:120])
         return
-    picks = json.loads((folder / "picks.json").read_text("utf-8"))
-    words = json.loads((folder / "descriptions.json").read_text("utf-8"))
-    category = {name: group for group, names in picks.items() for name in names}
-    wanted = [everything[n] for n in category if n in everything]
-    print("no longer published:", [n for n in category if n not in everything])
+    picks, words, details = (
+        json.loads((folder / f"{n}.json").read_text("utf-8"))
+        for n in ("picks", "descriptions", "details")
+    )
+    category, wanted = {}, []
+    for group, places in picks.items():
+        for kind, names in places.items():
+            for name in names:
+                blank = {"kind": kind, "name": name, "repo": "", "env": [], "has_args": False}
+                blank |= {"listed": False} | everything.get(name, {})
+                wanted.append(blank | {"details": details.get(name, {})})
+                category[name] = group
     with ThreadPoolExecutor(12) as pool:
         results = list(pool.map(lambda c: (pin_npm if c["kind"] == "npm" else pin_pypi)(c), wanted))
     rows = []
@@ -285,8 +402,8 @@ def main() -> None:
         if isinstance(r, str):
             print("left out:", c["name"], "-", r)
             continue
-        address = re.sub(r"^(git\+)?(git|ssh|http|https)://(git@)?|\.git$", "", r["repo"])
-        source = f"https://{address}"
+        source = re.sub(r"^(git\+)?(git|ssh|http|https)://(git@)?|\.git$", "", r["repo"])
+        source = "https://" + source.replace("github.com:", "github.com/")
         row = {
             "name": r["name"],
             "kind": r["kind"],
@@ -301,12 +418,19 @@ def main() -> None:
             "settings": r["settings"],
             "advertises": r["tools"],
             "wheel": r.get("wheel", ""),
+            "license": "" if r["license"] == "MIT" else r["license"],
+            "example": r.get("example"),
+            "needs": r.get("needs"),
+            "extras": r.get("extras"),
+            "no_screen": r.get("no_screen"),
+            "node": r.get("node"),
+            "python": "" if r.get("python", "3.12") == "3.12" else r["python"],
         }
         rows.append({k: v for k, v in row.items() if v or k in ("about", "author")})
     rows.sort(key=lambda r: (r["category"], r["name"].lower()))
     target = folder.parents[1] / "src/resourceful/borrowed/catalogue.json"
     lines = ",\n".join(json.dumps(r, ensure_ascii=False) for r in rows)
-    target.write_text(f'{{"released_before": "{BEFORE[:10]}", "tools": [\n{lines}\n]}}\n', "utf-8")
+    target.write_text(f'{{"released_before": "{BEFORE}", "tools": [\n{lines}\n]}}\n', "utf-8")
     (folder.parents[1] / "BORROWED.md").write_text(credits(rows), "utf-8")
     print(len(rows), "tools,", target.stat().st_size // 1000, "KB")
 

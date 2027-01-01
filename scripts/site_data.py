@@ -20,7 +20,7 @@ OBJECTS = {
     "Databases": "tin", "Browsers and testing": "flask", "Design and media": "pencil",
     "Image, video and voice models": "camera", "Games and 3D": "die", "Code and builds": "hammer",
     "Cloud and servers": "cloud", "Office and notes": "clip", "Websites and shops": "shop",
-    "Public data": "globe",
+    "Public data": "globe", "Science and maps": "compass", "Words and languages": "type",
 }  # fmt: skip
 
 

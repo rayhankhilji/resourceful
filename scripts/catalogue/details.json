@@ -1,0 +1,2145 @@
+{
+ "@aloth/olcli": {
+  "command": "olcli-mcp",
+  "args": []
+ },
+ "@arethetypeswrong/cli": {
+  "command": "attw",
+  "example": [
+   "--from-npm",
+   "lodash"
+  ]
+ },
+ "@biomejs/biome": {
+  "command": "biome",
+  "example": [
+   "check",
+   "src"
+  ]
+ },
+ "@citation-js/cli": {
+  "command": "citation-js",
+  "example": [
+   "-t",
+   "10.5281/zenodo.1005176",
+   "-f",
+   "string",
+   "-s",
+   "citation-apa"
+  ]
+ },
+ "@commitlint/cli": {
+  "command": "commitlint",
+  "example": [
+   "--from",
+   "HEAD~5",
+   "--default-config"
+  ],
+  "needs": [
+   "git"
+  ]
+ },
+ "@cyclonedx/cdxgen": {
+  "command": "cdxgen",
+  "example": [
+   "--no-install-deps",
+   "-o",
+   "bom.json",
+   "my-project"
+  ]
+ },
+ "@daisy/ace": {
+  "command": "ace-puppeteer",
+  "example": [
+   "--outdir",
+   "report",
+   "book.epub"
+  ],
+  "needs": [
+   "chrome"
+  ]
+ },
+ "@dbml/cli": {
+  "command": "dbml2sql",
+  "example": [
+   "schema.dbml",
+   "--postgres",
+   "-o",
+   "schema.sql"
+  ]
+ },
+ "@devcontainers/cli": {
+  "command": "devcontainer",
+  "example": [
+   "up",
+   "--workspace-folder",
+   "my-project"
+  ],
+  "needs": [
+   "docker"
+  ]
+ },
+ "@formatjs/cli": {
+  "command": "formatjs",
+  "example": [
+   "extract",
+   "src/**/*.tsx",
+   "--out-file",
+   "en.json"
+  ]
+ },
+ "@gltf-transform/cli": {
+  "command": "gltf-transform",
+  "example": [
+   "optimize",
+   "in.glb",
+   "out.glb",
+   "--texture-compress",
+   "webp"
+  ]
+ },
+ "@google/stitch": {
+  "command": "stitch-mcp",
+  "args": []
+ },
+ "@graphql-inspector/cli": {
+  "command": "graphql-inspector",
+  "example": [
+   "diff",
+   "old.graphql",
+   "new.graphql"
+  ]
+ },
+ "@hpcc-js/wasm-graphviz-cli": {
+  "command": "wasm-graphviz-cli",
+  "example": [
+   "-T",
+   "svg",
+   "graph.dot"
+  ]
+ },
+ "@json2csv/cli": {
+  "command": "json2csv",
+  "example": [
+   "-i",
+   "data.json",
+   "-o",
+   "data.csv",
+   "--flatten-objects"
+  ]
+ },
+ "@marp-team/marp-cli": {
+  "command": "marp",
+  "example": [
+   "slides.md",
+   "--pdf",
+   "-o",
+   "slides.pdf"
+  ],
+  "needs": [
+   "chrome"
+  ]
+ },
+ "@mermaid-js/mermaid-cli": {
+  "command": "mmdc",
+  "example": [
+   "-i",
+   "diagram.mmd",
+   "-o",
+   "diagram.svg"
+  ],
+  "needs": [
+   "chrome"
+  ]
+ },
+ "@mozilla/firefox-mcp": {
+  "no_screen": [
+   "--headless"
+  ]
+ },
+ "@redocly/cli": {
+  "command": "redocly",
+  "example": [
+   "build-docs",
+   "openapi.yaml",
+   "-o",
+   "docs.html"
+  ]
+ },
+ "@svgr/cli": {
+  "command": "svgr",
+  "example": [
+   "--icon",
+   "icon.svg"
+  ]
+ },
+ "@usebruno/cli": {
+  "command": "bru",
+  "example": [
+   "run",
+   "--env",
+   "Local",
+   "--output",
+   "results.json"
+  ]
+ },
+ "@xzxzzx/bilibili-mcp": {
+  "args": []
+ },
+ "a11ied": {
+  "command": "a11ied",
+  "args": [
+   "mcp"
+  ]
+ },
+ "abs-mcp": {
+  "command": "abs-mcp"
+ },
+ "advertools": {
+  "command": "advertools",
+  "example": [
+   "sitemaps",
+   "https://example.com/sitemap.xml"
+  ]
+ },
+ "alex": {
+  "command": "alex",
+  "example": [
+   "article.md"
+  ]
+ },
+ "analytics-mcp": {
+  "command": "analytics-mcp"
+ },
+ "arxiv-mcp-server": {
+  "command": "arxiv-mcp-server"
+ },
+ "asciidoctor": {
+  "command": "asciidoctor",
+  "example": [
+   "-o",
+   "manual.html",
+   "manual.adoc"
+  ]
+ },
+ "ast-grep-cli": {
+  "command": "ast-grep",
+  "example": [
+   "run",
+   "--pattern",
+   "var code = $PATTERN",
+   "--rewrite",
+   "let code = $PATTERN",
+   "--lang",
+   "ts",
+   "src/"
+  ]
+ },
+ "astropy": {
+  "command": "fitsheader",
+  "example": [
+   "filename.fits"
+  ]
+ },
+ "ato-mcp": {
+  "command": "ato-mcp"
+ },
+ "ausecon-mcp-server": {
+  "command": "ausecon-mcp-server"
+ },
+ "auto-editor": {
+  "command": "auto-editor",
+  "example": [
+   "example.mp4",
+   "--margin",
+   "0.2sec",
+   "-o",
+   "edited.mp4"
+  ]
+ },
+ "automox-mcp": {
+  "command": "automox-mcp"
+ },
+ "aws-cdk": {
+  "command": "cdk",
+  "example": [
+   "diff",
+   "MyStack"
+  ],
+  "settings": {
+   "AWS_ACCESS_KEY_ID": false,
+   "AWS_SECRET_ACCESS_KEY": false,
+   "AWS_REGION": false
+  }
+ },
+ "aws-sam-cli": {
+  "command": "sam",
+  "example": [
+   "build",
+   "--template-file",
+   "template.yaml"
+  ],
+  "settings": {
+   "AWS_ACCESS_KEY_ID": false,
+   "AWS_SECRET_ACCESS_KEY": false,
+   "AWS_DEFAULT_REGION": false
+  }
+ },
+ "awscli": {
+  "command": "aws",
+  "example": [
+   "s3",
+   "ls"
+  ],
+  "settings": {
+   "AWS_ACCESS_KEY_ID": false,
+   "AWS_SECRET_ACCESS_KEY": false,
+   "AWS_DEFAULT_REGION": false
+  }
+ },
+ "babel": {
+  "command": "pybabel",
+  "example": [
+   "extract",
+   "-o",
+   "messages.pot",
+   "myproject/"
+  ]
+ },
+ "bandit": {
+  "command": "bandit",
+  "example": [
+   "-r",
+   "path/to/your/code"
+  ]
+ },
+ "bibtex-tidy": {
+  "command": "bibtex-tidy",
+  "example": [
+   "--output",
+   "tidy.bib",
+   "references.bib"
+  ]
+ },
+ "boardplot": {
+  "command": "boardplot-mcp",
+  "args": []
+ },
+ "bpmn-to-image": {
+  "command": "bpmn-to-image",
+  "example": [
+   "process.bpmn:process.png"
+  ],
+  "needs": [
+   "chrome"
+  ]
+ },
+ "bpmnlint": {
+  "command": "bpmnlint",
+  "example": [
+   "-c",
+   ".bpmnlintrc",
+   "process.bpmn"
+  ]
+ },
+ "bwip-js": {
+  "command": "bwip-js",
+  "example": [
+   "code128",
+   "012345678",
+   "includetext",
+   "barcode.png"
+  ]
+ },
+ "camelot-py": {
+  "command": "camelot",
+  "example": [
+   "lattice",
+   "--output",
+   "tables.csv",
+   "document.pdf"
+  ]
+ },
+ "cdx-toolkit": {
+  "command": "cdxt",
+  "example": [
+   "--ia",
+   "--limit",
+   "10",
+   "iter",
+   "commoncrawl.org/*"
+  ]
+ },
+ "cfn-lint": {
+  "command": "cfn-lint",
+  "example": [
+   "template.yaml"
+  ]
+ },
+ "charset-normalizer": {
+  "command": "normalizer",
+  "example": [
+   "--normalize",
+   "./data/sample.1.fr.srt"
+  ]
+ },
+ "chart-color-audit": {
+  "args": [
+   "mcp"
+  ]
+ },
+ "check-jsonschema": {
+  "command": "check-jsonschema",
+  "example": [
+   "--schemafile",
+   "schema.json",
+   "instance.json"
+  ]
+ },
+ "checkdmarc": {
+  "command": "checkdmarc",
+  "example": [
+   "example.com"
+  ]
+ },
+ "checkov": {
+  "command": "checkov",
+  "example": [
+   "--file",
+   "example.tf"
+  ]
+ },
+ "chess-esca-mcp": {
+  "command": "chess-esca-mcp"
+ },
+ "chrome-devtools-mcp": {
+  "no_screen": [
+   "--headless",
+   "--isolated",
+   "--chromeArg=--no-sandbox"
+  ]
+ },
+ "clang-format": {
+  "command": "clang-format",
+  "example": [
+   "--style=Google",
+   "main.cpp"
+  ]
+ },
+ "clang-tidy": {
+  "command": "clang-tidy",
+  "example": [
+   "test.cpp",
+   "-checks=-*,clang-analyzer-*",
+   "--",
+   "-std=c++20"
+  ]
+ },
+ "clean-css-cli": {
+  "command": "cleancss",
+  "example": [
+   "-o",
+   "styles.min.css",
+   "styles.css"
+  ]
+ },
+ "clickcast": {
+  "command": "clickcast"
+ },
+ "cloudprice-mcp": {
+  "command": "cloudprice-mcp"
+ },
+ "cloudsplaining": {
+  "command": "cloudsplaining",
+  "example": [
+   "scan-policy-file",
+   "--input-file",
+   "policy.json"
+  ]
+ },
+ "composerize": {
+  "command": "composerize",
+  "example": [
+   "docker",
+   "run",
+   "-p",
+   "80:80",
+   "--restart",
+   "always",
+   "nginx"
+  ]
+ },
+ "copier": {
+  "command": "copier",
+  "example": [
+   "copy",
+   "--defaults",
+   "path/to/project/template",
+   "path/to/destination"
+  ],
+  "needs": [
+   "git"
+  ]
+ },
+ "critical": {
+  "command": "critical",
+  "example": [
+   "index.html",
+   "--inline",
+   "-o",
+   "index.critical.html"
+  ]
+ },
+ "cron-descriptor": {
+  "command": "cron-descriptor",
+  "example": [
+   "*/5 * * * *"
+  ]
+ },
+ "cspell": {
+  "command": "cspell",
+  "example": [
+   "lint",
+   "--no-progress",
+   "README.md"
+  ]
+ },
+ "csv2geojson": {
+  "command": "csv2geojson",
+  "example": [
+   "places.csv"
+  ]
+ },
+ "csvkit": {
+  "command": "csvstat",
+  "example": [
+   "data.csv"
+  ]
+ },
+ "csvtojson": {
+  "command": "csvtojson",
+  "example": [
+   "data.csv"
+  ]
+ },
+ "cutadapt": {
+  "command": "cutadapt",
+  "example": [
+   "-a",
+   "AACCGGTT",
+   "-o",
+   "output.fastq",
+   "input.fastq"
+  ]
+ },
+ "daff": {
+  "command": "daff",
+  "example": [
+   "--output",
+   "diff.html",
+   "a.csv",
+   "b.csv"
+  ]
+ },
+ "datamodel-code-generator": {
+  "command": "datamodel-codegen",
+  "example": [
+   "--input",
+   "api.yaml",
+   "--output",
+   "model.py"
+  ]
+ },
+ "deepdiff": {
+  "command": "deep",
+  "example": [
+   "diff",
+   "t1.json",
+   "t2.json",
+   "--ignore-order"
+  ],
+  "extras": "cli"
+ },
+ "demucs": {
+  "command": "demucs",
+  "example": [
+   "--two-stems=vocals",
+   "--mp3",
+   "song.mp3"
+  ]
+ },
+ "dependency-cruiser": {
+  "command": "depcruise",
+  "example": [
+   "--no-config",
+   "--output-type",
+   "mermaid",
+   "--output-to",
+   "graph.mmd",
+   "src"
+  ]
+ },
+ "deptry": {
+  "command": "deptry",
+  "example": [
+   "myproject",
+   "--config",
+   "myproject/pyproject.toml"
+  ]
+ },
+ "detect-secrets": {
+  "command": "detect-secrets",
+  "example": [
+   "scan",
+   "--all-files",
+   "test_data/"
+  ]
+ },
+ "diff2html-cli": {
+  "command": "diff2html",
+  "example": [
+   "-i",
+   "file",
+   "-F",
+   "diff.html",
+   "--",
+   "changes.diff"
+  ]
+ },
+ "dnstwist": {
+  "command": "dnstwist",
+  "example": [
+   "--registered",
+   "--format",
+   "json",
+   "example.com"
+  ]
+ },
+ "docling": {
+  "command": "docling",
+  "example": [
+   "document.pdf"
+  ]
+ },
+ "doctoc": {
+  "command": "doctoc",
+  "example": [
+   "README.md"
+  ]
+ },
+ "duckdb-cli": {
+  "command": "duckdb",
+  "example": [
+   "-csv",
+   "-c",
+   "SELECT * FROM 'sales.csv' LIMIT 10"
+  ]
+ },
+ "easyship-mcp": {
+  "command": "easyship-mcp"
+ },
+ "elevenlabs-mcp": {
+  "command": "elevenlabs-mcp"
+ },
+ "email-validator": {
+  "command": "email_validator",
+  "example": [
+   "test@example.org"
+  ]
+ },
+ "epanet-mcp-server": {
+  "command": "epanet-mcp-server"
+ },
+ "eralchemy": {
+  "command": "eralchemy",
+  "example": [
+   "-i",
+   "sqlite:///database.db",
+   "-o",
+   "erd.pdf"
+  ],
+  "needs": [
+   "dot"
+  ],
+  "extras": "graphviz"
+ },
+ "excel-mcp-server": {
+  "command": "excel-mcp-server"
+ },
+ "faker": {
+  "command": "faker",
+  "example": [
+   "-r",
+   "10",
+   "-l",
+   "de_DE",
+   "address"
+  ]
+ },
+ "falcon-mcp": {
+  "command": "falcon-mcp"
+ },
+ "ffmpeg-normalize": {
+  "command": "ffmpeg-normalize",
+  "example": [
+   "input.mp3",
+   "--preset",
+   "podcast",
+   "-o",
+   "output.mp3"
+  ],
+  "needs": [
+   "ffmpeg"
+  ]
+ },
+ "fiftyone-mcp-server": {
+  "command": "fiftyone-mcp"
+ },
+ "filemaker-patchwork": {
+  "args": [
+   "mcp"
+  ],
+  "command": "filemaker-patchwork"
+ },
+ "files-com-mcp": {
+  "command": "files-com-mcp"
+ },
+ "fiona": {
+  "command": "fio",
+  "example": [
+   "dump",
+   "in.shp"
+  ]
+ },
+ "firebase-tools": {
+  "command": "firebase",
+  "example": [
+   "deploy",
+   "--only",
+   "hosting",
+   "-P",
+   "my-project"
+  ],
+  "settings": {
+   "GOOGLE_APPLICATION_CREDENTIALS": false
+  }
+ },
+ "fontmake": {
+  "command": "fontmake",
+  "example": [
+   "MyFont.glyphs",
+   "-o",
+   "variable"
+  ]
+ },
+ "fonttools": {
+  "command": "pyftsubset",
+  "example": [
+   "font.ttf",
+   "--unicodes=U+0020-007E",
+   "--flavor=woff2",
+   "--output-file=font.woff2"
+  ],
+  "extras": "woff"
+ },
+ "frictionless": {
+  "command": "frictionless",
+  "example": [
+   "validate",
+   "table.csv",
+   "--trusted"
+  ]
+ },
+ "ftfy": {
+  "command": "ftfy",
+  "example": [
+   "input.txt",
+   "-o",
+   "output.txt"
+  ]
+ },
+ "gdown": {
+  "command": "gdown",
+  "example": [
+   "https://drive.google.com/file/d/FILE_ID/view?usp=sharing"
+  ]
+ },
+ "gget": {
+  "command": "gget",
+  "example": [
+   "search",
+   "-s",
+   "homo_sapiens",
+   "ace2"
+  ]
+ },
+ "gguf-fit": {
+  "command": "gguf-fit"
+ },
+ "git-cliff": {
+  "command": "git-cliff",
+  "example": [
+   "--repository",
+   "my-project",
+   "--output",
+   "CHANGELOG.md"
+  ]
+ },
+ "gltfpack": {
+  "command": "gltfpack",
+  "example": [
+   "-i",
+   "scene.gltf",
+   "-o",
+   "scene.glb",
+   "-cc"
+  ]
+ },
+ "gpxpy": {
+  "command": "gpxinfo",
+  "example": [
+   "track.gpx"
+  ]
+ },
+ "gsa-perdiem-mcp": {
+  "args": [],
+  "command": "gsa-perdiem-mcp"
+ },
+ "gtts": {
+  "command": "gtts-cli",
+  "example": [
+   "hello",
+   "--output",
+   "hello.mp3"
+  ]
+ },
+ "holidays": {
+  "command": "holidays-ics",
+  "example": [
+   "CH",
+   "--subdiv",
+   "ZH",
+   "--years",
+   "2027",
+   "--output",
+   "holidays.ics"
+  ]
+ },
+ "html-minifier-terser": {
+  "command": "html-minifier-terser",
+  "example": [
+   "--collapse-whitespace",
+   "--remove-comments",
+   "--minify-css",
+   "true",
+   "--minify-js",
+   "true",
+   "-o",
+   "out.html",
+   "in.html"
+  ]
+ },
+ "html-validate": {
+  "command": "html-validate",
+  "example": [
+   "index.html"
+  ]
+ },
+ "httpyac": {
+  "command": "httpyac",
+  "example": [
+   "send",
+   "requests.http",
+   "--all"
+  ]
+ },
+ "huggingface-hub": {
+  "command": "hf",
+  "example": [
+   "download",
+   "Qwen/Qwen3-0.6B"
+  ],
+  "settings": {
+   "HF_TOKEN": false
+  }
+ },
+ "ical2json": {
+  "command": "ical2json",
+  "example": [
+   "--stdout",
+   "calendar.ics"
+  ]
+ },
+ "icalendar": {
+  "command": "icalendar",
+  "example": [
+   "my.ics"
+  ]
+ },
+ "icon-gen": {
+  "command": "icon-gen",
+  "example": [
+   "-i",
+   "logo.svg",
+   "-o",
+   "."
+  ]
+ },
+ "ipwhois": {
+  "command": "ipwhois_cli",
+  "example": [
+   "--addr",
+   "74.125.225.229",
+   "--json"
+  ]
+ },
+ "iwork-studio": {
+  "command": "iwork-studio-mcp"
+ },
+ "jc": {
+  "command": "jc",
+  "example": [
+   "--dig"
+  ]
+ },
+ "js-yaml": {
+  "command": "js-yaml",
+  "example": [
+   "config.yaml"
+  ]
+ },
+ "jscpd": {
+  "command": "jscpd",
+  "example": [
+   "src",
+   "--reporters",
+   "json,html",
+   "--output",
+   "report"
+  ]
+ },
+ "jsdoc": {
+  "command": "jsdoc",
+  "example": [
+   "-d",
+   "docs",
+   "src/index.js"
+  ]
+ },
+ "jsdoc-to-markdown": {
+  "command": "jsdoc2md",
+  "example": [
+   "example.js"
+  ]
+ },
+ "json-schema-to-typescript": {
+  "command": "json2ts",
+  "example": [
+   "-i",
+   "schema.json",
+   "-o",
+   "schema.d.ts"
+  ]
+ },
+ "jsondiffpatch": {
+  "command": "jsondiffpatch",
+  "example": [
+   "old.json",
+   "new.json"
+  ]
+ },
+ "jsonrepair": {
+  "command": "jsonrepair",
+  "example": [
+   "broken.json",
+   "--output",
+   "repaired.json"
+  ]
+ },
+ "juice": {
+  "command": "juice",
+  "example": [
+   "in.html",
+   "out.html"
+  ]
+ },
+ "jupytext": {
+  "command": "jupytext",
+  "example": [
+   "--to",
+   "ipynb",
+   "notebook.py",
+   "-o",
+   "notebook.ipynb"
+  ]
+ },
+ "kaggle": {
+  "command": "kaggle",
+  "example": [
+   "datasets",
+   "download",
+   "-d",
+   "willianoliveiragibin/pixar-films"
+  ],
+  "settings": {
+   "KAGGLE_API_TOKEN": true
+  }
+ },
+ "katex": {
+  "command": "katex",
+  "example": [
+   "--display-mode",
+   "--input",
+   "formula.tex",
+   "--output",
+   "formula.html"
+  ]
+ },
+ "kconfig-mcp": {
+  "command": "kconfig-mcp"
+ },
+ "knip": {
+  "command": "knip",
+  "example": [
+   "--directory",
+   "my-project"
+  ]
+ },
+ "latex.js": {
+  "command": "latex.js",
+  "example": [
+   "paper.tex",
+   "-o",
+   "paper.html"
+  ]
+ },
+ "layout-scan": {
+  "args": [
+   "mcp"
+  ]
+ },
+ "lean-lsp-mcp": {
+  "command": "lean-lsp-mcp"
+ },
+ "less": {
+  "command": "lessc",
+  "example": [
+   "styles.less",
+   "styles.css"
+  ]
+ },
+ "license-report": {
+  "command": "license-report",
+  "example": [
+   "--package=./package.json",
+   "--output=table"
+  ]
+ },
+ "lighthouse": {
+  "command": "lighthouse",
+  "example": [
+   "https://example.com",
+   "--output=json",
+   "--output=html",
+   "--output-path=./report",
+   "--quiet",
+   "--chrome-flags=--headless"
+  ],
+  "needs": [
+   "chrome"
+  ]
+ },
+ "linkinator": {
+  "command": "linkinator",
+  "example": [
+   "https://example.com",
+   "--recurse",
+   "--format",
+   "json"
+  ]
+ },
+ "liquidjs": {
+  "command": "liquidjs",
+  "example": [
+   "--template",
+   "@page.liquid",
+   "--context",
+   "@data.json",
+   "--output",
+   "page.html"
+  ]
+ },
+ "lizard": {
+  "command": "lizard",
+  "example": [
+   "mySource/",
+   "-C",
+   "15"
+  ]
+ },
+ "lockfile-lint": {
+  "command": "lockfile-lint",
+  "example": [
+   "--path",
+   "package-lock.json",
+   "--type",
+   "npm",
+   "--allowed-hosts",
+   "npm",
+   "--validate-https"
+  ]
+ },
+ "madge": {
+  "command": "madge",
+  "example": [
+   "--circular",
+   "src"
+  ]
+ },
+ "magika": {
+  "command": "magika",
+  "example": [
+   "-r",
+   "folder",
+   "--json"
+  ]
+ },
+ "mail-parser": {
+  "command": "mail-parser",
+  "example": [
+   "-f",
+   "example_mail.eml",
+   "-j"
+  ]
+ },
+ "mammoth": {
+  "command": "mammoth",
+  "example": [
+   "document.docx",
+   "output.html"
+  ]
+ },
+ "manubot": {
+  "command": "manubot",
+  "example": [
+   "cite",
+   "doi:10.1098/rsif.2017.0387"
+  ]
+ },
+ "markdownlint-cli2": {
+  "command": "markdownlint-cli2",
+  "example": [
+   "README.md"
+  ]
+ },
+ "marked": {
+  "command": "marked",
+  "example": [
+   "-i",
+   "in.md",
+   "-o",
+   "out.html"
+  ]
+ },
+ "markitdown": {
+  "command": "markitdown",
+  "example": [
+   "path-to-file.pdf"
+  ],
+  "extras": "pdf,docx,pptx,xlsx,xls,outlook"
+ },
+ "mathjs": {
+  "command": "mathjs",
+  "example": [
+   "calculation.txt"
+  ]
+ },
+ "mcp-clickhouse": {
+  "args": [],
+  "command": "mcp-clickhouse"
+ },
+ "mcp-grafana": {
+  "command": "mcp-grafana"
+ },
+ "mcp-memgraph": {
+  "args": [],
+  "settings": {
+   "MCP_TRANSPORT": false,
+   "MEMGRAPH_URL": false,
+   "MEMGRAPH_USER": false,
+   "MEMGRAPH_PASSWORD": false
+  },
+  "command": "mcp-memgraph"
+ },
+ "mcp-server-time": {
+  "command": "mcp-server-time"
+ },
+ "mcparmory-apify": {
+  "command": "mcparmory-apify"
+ },
+ "md-to-pdf": {
+  "command": "md-to-pdf",
+  "example": [
+   "document.md"
+  ],
+  "needs": [
+   "chrome"
+  ]
+ },
+ "meshio": {
+  "command": "meshio",
+  "example": [
+   "convert",
+   "input.msh",
+   "output.vtk"
+  ],
+  "extras": "all"
+ },
+ "metmuseum-mcp": {
+  "args": []
+ },
+ "mjml": {
+  "command": "mjml",
+  "example": [
+   "email.mjml",
+   "-o",
+   "email.html"
+  ]
+ },
+ "mkdocs": {
+  "command": "mkdocs",
+  "example": [
+   "build",
+   "-f",
+   "mkdocs.yml",
+   "-d",
+   "site"
+  ]
+ },
+ "modrinth-mcp": {
+  "command": "modrinth-mcp"
+ },
+ "molmass": {
+  "command": "molmass",
+  "example": [
+   "C6H12O6"
+  ]
+ },
+ "mpremote": {
+  "command": "mpremote",
+  "example": [
+   "run",
+   "main.py"
+  ]
+ },
+ "msmcp-azure": {
+  "command": "azmcp",
+  "args": [
+   "server",
+   "start"
+  ]
+ },
+ "mypy": {
+  "command": "mypy",
+  "example": [
+   "--ignore-missing-imports",
+   "app.py"
+  ]
+ },
+ "nbconvert": {
+  "command": "jupyter-nbconvert",
+  "example": [
+   "--to",
+   "html",
+   "notebook.ipynb"
+  ]
+ },
+ "nbdime": {
+  "command": "nbdiff",
+  "example": [
+   "notebook_1.ipynb",
+   "notebook_2.ipynb"
+  ]
+ },
+ "nbstripout": {
+  "command": "nbstripout",
+  "example": [
+   "-t",
+   "FILE.ipynb"
+  ]
+ },
+ "negaresh": {
+  "command": "negaresh"
+ },
+ "netcdf4": {
+  "command": "ncinfo",
+  "example": [
+   "data.nc"
+  ]
+ },
+ "newman": {
+  "command": "newman",
+  "example": [
+   "run",
+   "collection.json",
+   "-r",
+   "cli,json"
+  ]
+ },
+ "norwegian-data-mcp": {
+  "command": "norwegian-data-mcp"
+ },
+ "npm-check-updates": {
+  "command": "ncu",
+  "example": [
+   "--packageFile",
+   "package.json"
+  ]
+ },
+ "obj2gltf": {
+  "command": "obj2gltf",
+  "example": [
+   "-i",
+   "model.obj",
+   "-o",
+   "model.glb"
+  ]
+ },
+ "officeparser": {
+  "command": "officeparser",
+  "example": [
+   "report.docx",
+   "--to=md",
+   "--output=report.md"
+  ]
+ },
+ "oletools": {
+  "command": "olevba",
+  "example": [
+   "file.doc"
+  ]
+ },
+ "openapi-python-client": {
+  "command": "openapi-python-client",
+  "example": [
+   "generate",
+   "--path",
+   "openapi.json"
+  ]
+ },
+ "opensearch-mcp-server-py": {
+  "command": "opensearch-mcp-server-py"
+ },
+ "osmtogeojson": {
+  "command": "osmtogeojson",
+  "example": [
+   "map.osm"
+  ]
+ },
+ "oxlint": {
+  "command": "oxlint",
+  "example": [
+   "src"
+  ]
+ },
+ "pdf2json": {
+  "command": "pdf2json",
+  "example": [
+   "-f",
+   "form.pdf",
+   "-o",
+   ".",
+   "-t",
+   "-c"
+  ]
+ },
+ "pdfplumber": {
+  "command": "pdfplumber",
+  "example": [
+   "background-checks.pdf",
+   "--format",
+   "json",
+   "--pages",
+   "1"
+  ]
+ },
+ "pequod-mcp": {
+  "command": "pequod-mcp"
+ },
+ "pint": {
+  "command": "pint-convert",
+  "example": [
+   "60 mile/hour",
+   "km/hour"
+  ]
+ },
+ "pip-audit": {
+  "command": "pip-audit",
+  "example": [
+   "-r",
+   "requirements.txt"
+  ]
+ },
+ "pip-licenses": {
+  "command": "pip-licenses",
+  "example": [
+   "--python=venv/bin/python",
+   "--format=markdown"
+  ]
+ },
+ "pipdeptree": {
+  "command": "pipdeptree",
+  "example": [
+   "from-index",
+   "flask"
+  ]
+ },
+ "platformio-mcp": {
+  "args": []
+ },
+ "policy-sentry": {
+  "command": "policy_sentry",
+  "example": [
+   "query",
+   "action-table",
+   "--service",
+   "s3",
+   "--access-level",
+   "write",
+   "--fmt",
+   "yaml"
+  ]
+ },
+ "prettier": {
+  "command": "prettier",
+  "example": [
+   "--write",
+   "app.js"
+  ]
+ },
+ "proselint": {
+  "command": "proselint",
+  "example": [
+   "check",
+   "text.md"
+  ]
+ },
+ "proxmox-aiops": {
+  "command": "proxmox-aiops-mcp",
+  "args": []
+ },
+ "publint": {
+  "command": "publint",
+  "example": [
+   "./my-package"
+  ]
+ },
+ "purgecss": {
+  "command": "purgecss",
+  "example": [
+   "--css",
+   "app.css",
+   "--content",
+   "index.html",
+   "--output",
+   "clean.css"
+  ]
+ },
+ "py-spy": {
+  "command": "py-spy",
+  "example": [
+   "record",
+   "-o",
+   "profile.svg",
+   "--pid",
+   "12345"
+  ]
+ },
+ "pydeps": {
+  "command": "pydeps",
+  "example": [
+   "src/myapp",
+   "--noshow",
+   "-o",
+   "deps.svg"
+  ],
+  "needs": [
+   "dot"
+  ]
+ },
+ "pyfaidx": {
+  "command": "faidx",
+  "example": [
+   "genes.fasta",
+   "NM_001282543.1:201-210"
+  ]
+ },
+ "pyfiglet": {
+  "command": "pyfiglet",
+  "example": [
+   "-f",
+   "slant",
+   "Hello"
+  ]
+ },
+ "pygments": {
+  "command": "pygmentize",
+  "example": [
+   "-O",
+   "full,style=emacs,linenos=1",
+   "-o",
+   "test.html",
+   "test.py"
+  ]
+ },
+ "pypandoc-binary": {
+  "command": "pypandoc",
+  "example": [
+   "pandoc",
+   "input.md",
+   "-o",
+   "output.docx"
+  ]
+ },
+ "pyright": {
+  "command": "pyright",
+  "example": [
+   "app.py"
+  ]
+ },
+ "pysradb": {
+  "command": "pysradb",
+  "example": [
+   "metadata",
+   "SRP075720",
+   "--detailed"
+  ]
+ },
+ "pystac-client": {
+  "command": "stac-client",
+  "example": [
+   "search",
+   "https://earth-search.aws.element84.com/v1",
+   "-c",
+   "sentinel-2-l2a",
+   "--bbox",
+   "1",
+   "43",
+   "2",
+   "44",
+   "--datetime",
+   "2024-06-01/2024-06-30",
+   "--max-items",
+   "10"
+  ]
+ },
+ "pysubs2": {
+  "command": "pysubs2",
+  "example": [
+   "--to",
+   "srt",
+   "subtitles.ass"
+  ]
+ },
+ "python-barcode": {
+  "command": "python-barcode",
+  "example": [
+   "create",
+   "-b",
+   "ean13",
+   "-t",
+   "png",
+   "123456789012",
+   "barcode"
+  ],
+  "extras": "images"
+ },
+ "qemu-mcp": {
+  "command": "qemu-mcp"
+ },
+ "qrcode": {
+  "command": "qrcode",
+  "example": [
+   "-o",
+   "qr.png",
+   "https://example.com"
+  ]
+ },
+ "quicktype": {
+  "command": "quicktype",
+  "example": [
+   "person.json",
+   "-o",
+   "Person.swift"
+  ]
+ },
+ "rasterio": {
+  "command": "rio",
+  "example": [
+   "warp",
+   "input.tif",
+   "output.tif",
+   "--dst-crs",
+   "EPSG:4326"
+  ]
+ },
+ "rba-mcp": {
+  "command": "rba-mcp"
+ },
+ "rembg": {
+  "command": "rembg",
+  "example": [
+   "i",
+   "-m",
+   "isnet-general-use",
+   "input.png",
+   "output.png"
+  ],
+  "extras": "cpu,cli"
+ },
+ "repomix": {
+  "command": "repomix",
+  "example": [
+   "--remote",
+   "yamadashy/repomix",
+   "--output",
+   "repo.xml"
+  ]
+ },
+ "resume-cli": {
+  "command": "resume",
+  "example": [
+   "export",
+   "resume.pdf",
+   "--resume",
+   "resume.json"
+  ],
+  "needs": [
+   "chrome"
+  ]
+ },
+ "retire": {
+  "command": "retire",
+  "example": [
+   "--path",
+   "my-site",
+   "--outputformat",
+   "json",
+   "--outputpath",
+   "report.json"
+  ]
+ },
+ "rollup": {
+  "command": "rollup",
+  "example": [
+   "main.js",
+   "--format",
+   "iife",
+   "--name",
+   "myBundle",
+   "--file",
+   "bundle.js"
+  ]
+ },
+ "rootly-mcp-server": {
+  "args": [],
+  "command": "rootly-mcp-server"
+ },
+ "rst2pdf": {
+  "command": "rst2pdf",
+  "example": [
+   "mydocument.rst",
+   "-o",
+   "mydocument.pdf"
+  ]
+ },
+ "rstcheck": {
+  "command": "rstcheck",
+  "example": [
+   "README.rst"
+  ]
+ },
+ "ruff": {
+  "command": "ruff",
+  "example": [
+   "check",
+   "--fix",
+   "app.py"
+  ]
+ },
+ "sass": {
+  "command": "sass",
+  "example": [
+   "style.scss",
+   "style.css"
+  ]
+ },
+ "scenedetect": {
+  "command": "scenedetect",
+  "example": [
+   "-i",
+   "video.mp4",
+   "list-scenes",
+   "save-images"
+  ]
+ },
+ "schemathesis": {
+  "command": "schemathesis",
+  "example": [
+   "run",
+   "https://example.schemathesis.io/openapi.json"
+  ]
+ },
+ "scigantic-mcp": {
+  "command": "scigantic-mcp"
+ },
+ "segno": {
+  "command": "segno",
+  "example": [
+   "--scale",
+   "10",
+   "--dark",
+   "darkblue",
+   "--output",
+   "qr.svg",
+   "https://example.com"
+  ]
+ },
+ "shapefile": {
+  "command": "shp2json",
+  "example": [
+   "roads.shp",
+   "-o",
+   "roads.geojson"
+  ]
+ },
+ "sharp-cli": {
+  "command": "sharp",
+  "example": [
+   "-i",
+   "in.jpg",
+   "-o",
+   "out",
+   "resize",
+   "800"
+  ]
+ },
+ "shellcheck-py": {
+  "command": "shellcheck",
+  "example": [
+   "script.sh"
+  ]
+ },
+ "shfmt-py": {
+  "command": "shfmt",
+  "example": [
+   "-i",
+   "2",
+   "-d",
+   "script.sh"
+  ]
+ },
+ "shot-scraper": {
+  "command": "shot-scraper",
+  "example": [
+   "https://example.com/",
+   "-b",
+   "chrome",
+   "-o",
+   "page.png"
+  ],
+  "needs": [
+   "chrome"
+  ]
+ },
+ "sitemap": {
+  "command": "sitemap",
+  "example": [
+   "urls.txt"
+  ]
+ },
+ "sloc": {
+  "command": "sloc",
+  "example": [
+   "--details",
+   "src"
+  ]
+ },
+ "solidworks-mcp-python": {
+  "command": "solidworks-mcp-python"
+ },
+ "source-map-explorer": {
+  "command": "source-map-explorer",
+  "example": [
+   "bundle.js",
+   "bundle.js.map",
+   "--html",
+   "result.html"
+  ]
+ },
+ "sphinx": {
+  "command": "sphinx-build",
+  "example": [
+   "-b",
+   "html",
+   "docs",
+   "site"
+  ]
+ },
+ "sql-formatter": {
+  "command": "sql-formatter",
+  "example": [
+   "-l",
+   "postgresql",
+   "query.sql"
+  ]
+ },
+ "sqlacodegen": {
+  "command": "sqlacodegen",
+  "example": [
+   "--generator",
+   "dataclasses",
+   "sqlite:///database.db"
+  ]
+ },
+ "sqlfluff": {
+  "command": "sqlfluff",
+  "example": [
+   "lint",
+   "test.sql",
+   "--dialect",
+   "postgres"
+  ]
+ },
+ "sqlite-utils": {
+  "command": "sqlite-utils",
+  "example": [
+   "insert",
+   "dogs.db",
+   "dogs",
+   "dogs.csv",
+   "--csv"
+  ]
+ },
+ "squawk-cli": {
+  "command": "squawk",
+  "example": [
+   "example.sql"
+  ]
+ },
+ "ssh-audit": {
+  "command": "ssh-audit",
+  "example": [
+   "localhost"
+  ]
+ },
+ "statcan-mcp-server": {
+  "command": "statcan-mcp-server"
+ },
+ "streamlink": {
+  "command": "streamlink",
+  "example": [
+   "--hls-duration",
+   "60",
+   "--output",
+   "recording.ts",
+   "STREAMURL",
+   "best"
+  ]
+ },
+ "style-dictionary": {
+  "command": "style-dictionary",
+  "example": [
+   "build",
+   "--config",
+   "config.json"
+  ]
+ },
+ "svg-sprite": {
+  "command": "svg-sprite",
+  "example": [
+   "--symbol",
+   "--dest",
+   "out",
+   "home.svg",
+   "search.svg"
+  ]
+ },
+ "svgo": {
+  "command": "svgo",
+  "example": [
+   "in.svg",
+   "-o",
+   "out.svg"
+  ]
+ },
+ "svgtofont": {
+  "command": "svgtofont",
+  "example": [
+   "--sources",
+   "icons",
+   "--output",
+   "font",
+   "--fontName",
+   "my-icons"
+  ]
+ },
+ "taplo": {
+  "command": "taplo",
+  "example": [
+   "fmt",
+   "foo.toml"
+  ]
+ },
+ "terser": {
+  "command": "terser",
+  "example": [
+   "app.js",
+   "--compress",
+   "--mangle",
+   "-o",
+   "app.min.js"
+  ]
+ },
+ "tldr": {
+  "command": "tldr",
+  "example": [
+   "tar"
+  ]
+ },
+ "tokml": {
+  "command": "tokml",
+  "example": [
+   "places.geojson"
+  ]
+ },
+ "topojson-client": {
+  "command": "topo2geo",
+  "example": [
+   "-i",
+   "us.topojson",
+   "states=states.geojson"
+  ]
+ },
+ "topojson-server": {
+  "command": "geo2topo",
+  "example": [
+   "states=states.geojson",
+   "-o",
+   "states.topojson"
+  ]
+ },
+ "topojson-simplify": {
+  "command": "toposimplify",
+  "example": [
+   "-P",
+   "0.05",
+   "-o",
+   "simple.topojson",
+   "states.topojson"
+  ]
+ },
+ "trafilatura": {
+  "command": "trafilatura",
+  "example": [
+   "-u",
+   "https://example.com/article",
+   "--markdown"
+  ]
+ },
+ "trekking-mcp": {
+  "command": "trekking-mcp"
+ },
+ "truenas-aiops": {
+  "command": "truenas-aiops-mcp",
+  "args": []
+ },
+ "ttok": {
+  "command": "ttok",
+  "example": [
+   "-i",
+   "input.txt"
+  ]
+ },
+ "typedoc": {
+  "command": "typedoc",
+  "example": [
+   "src/index.ts",
+   "--out",
+   "docs"
+  ]
+ },
+ "typescript": {
+  "command": "tsc",
+  "example": [
+   "--noEmit",
+   "--strict",
+   "app.ts"
+  ]
+ },
+ "typos": {
+  "command": "typos",
+  "example": [
+   "path/to/project",
+   "--diff"
+  ]
+ },
+ "vega-lite": {
+  "command": "vl2svg",
+  "example": [
+   "chart.vl.json",
+   "chart.svg"
+  ]
+ },
+ "vercel": {
+  "command": "vercel",
+  "example": [
+   "deploy",
+   "--yes"
+  ],
+  "settings": {
+   "VERCEL_TOKEN": false
+  }
+ },
+ "voice-mode": {
+  "command": "voicemode-mcp-launcher",
+  "args": []
+ },
+ "vulture": {
+  "command": "vulture",
+  "example": [
+   "myscript.py",
+   "mypackage/",
+   "--min-confidence",
+   "80"
+  ]
+ },
+ "wallace-cli": {
+  "command": "wallace",
+  "example": [
+   "styles.css",
+   "--json"
+  ]
+ },
+ "warcio": {
+  "command": "warcio",
+  "example": [
+   "index",
+   "example.warc.gz",
+   "-f",
+   "warc-type,warc-target-uri,content-length"
+  ]
+ },
+ "wavedrom-cli": {
+  "command": "wavedrom-cli",
+  "example": [
+   "-i",
+   "wave.json5",
+   "-s",
+   "wave.svg"
+  ]
+ },
+ "weasyprint": {
+  "command": "weasyprint",
+  "example": [
+   "input.html",
+   "output.pdf"
+  ]
+ },
+ "whisper-ctranslate2": {
+  "command": "whisper-ctranslate2",
+  "example": [
+   "audio.mp3",
+   "--model",
+   "small",
+   "--output_format",
+   "srt"
+  ]
+ },
+ "windows-mcp": {
+  "command": "windows-mcp"
+ },
+ "wordcloud": {
+  "command": "wordcloud_cli",
+  "example": [
+   "--text",
+   "mytext.txt",
+   "--imagefile",
+   "wordcloud.png"
+  ]
+ },
+ "workspace-mcp": {
+  "command": "workspace-mcp"
+ },
+ "wrangler": {
+  "command": "wrangler",
+  "example": [
+   "pages",
+   "deploy",
+   "dist",
+   "--project-name=my-site"
+  ],
+  "settings": {
+   "CLOUDFLARE_API_TOKEN": false,
+   "CLOUDFLARE_ACCOUNT_ID": false
+  }
+ },
+ "xhtml2pdf": {
+  "command": "xhtml2pdf",
+  "example": [
+   "report.html",
+   "report.pdf"
+  ]
+ },
+ "xkcdpass": {
+  "command": "xkcdpass",
+  "example": [
+   "--count=5",
+   "--delimiter=-"
+  ]
+ },
+ "xlsx2csv": {
+  "command": "xlsx2csv",
+  "example": [
+   "-a",
+   "myfile.xlsx",
+   "output_dir"
+  ]
+ },
+ "xmlschema": {
+  "command": "xmlschema-validate",
+  "example": [
+   "-v",
+   "--schema",
+   "schema.xsd",
+   "document.xml"
+  ]
+ },
+ "yamlpath": {
+  "command": "yaml-diff",
+  "example": [
+   "yaml_file1.yaml",
+   "yaml_file2.yaml"
+  ]
+ },
+ "yq": {
+  "command": "yq",
+  "example": [
+   "-y",
+   ".foo.bar",
+   "input.yml"
+  ],
+  "needs": [
+   "jq"
+  ]
+ },
+ "zazalens-mcp": {
+  "args": []
+ },
+ "zizmor": {
+  "command": "zizmor",
+  "example": [
+   "workflow.yml"
+  ]
+ }
+}

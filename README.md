@@ -1,7 +1,7 @@
 <a href="https://resourceful.ink"><img src="brand/banner.png" alt="Resourceful: the 10% your agent can't do"></a>
 
 Your AI agent writes code all day, then gets stuck on a video, a PDF or your database. Resourceful is
-one free, open source toolbox for all of it: **21 tools built in, and 313 more it can borrow**. It works
+one free, open source toolbox for all of it: **21 tools built in, and 748 more it can borrow**. It works
 wherever your agent runs, on your laptop or in the cloud, and needs no account.
 
 [Website](https://resourceful.ink) · [Install](#install) · [Teach it a website](#teach-it-a-website) · [Look back in time](#look-back-in-time) · [Built in](#built-in) · [Borrowed](#borrowed) · [Add a tool](#add-a-tool)
@@ -43,7 +43,7 @@ uvx --from git+https://github.com/rayhankhilji/resourceful resourceful use colle
 
 Video sites change often. If downloads start failing, add `--refresh` after `uvx` once.
 
-## Two tools in, 334 out
+## Two tools in, 769 out
 
 <img src="brand/layer.png" alt="Your agent asks in plain words. Find picks the tool, use runs it.">
 
@@ -52,10 +52,10 @@ your work. With Resourceful, the agent only ever sees `find` and `use`.
 
 | | |
 |---|---|
-| Context used before any work | about 280 tokens |
-| Context used by one `find` | about 130 tokens |
-| Time for the first `find` | about 0.16 seconds |
-| Time for each one after | under 0.003 seconds |
+| Context used before any work | about 290 tokens |
+| Context used by one `find` | about 200 tokens |
+| Time for the first `find` | about 0.3 seconds |
+| Time for each one after | about 0.005 seconds |
 
 Measured on a cloud machine, counting 4 characters as a token. Run `uv run python scripts/measure.py`
 to repeat it.
@@ -120,6 +120,10 @@ Show `value_history` a number, price or name on a page today. It finds old copie
 archives and follows the same value back, learning each older design as it goes. This chart is one real
 answer, from 14 old copies of Wikipedia's front page.
 
+```bash
+uvx --from git+https://github.com/rayhankhilji/resourceful resourceful use value_history url="https://en.wikipedia.org/wiki/Main_Page" value="7,100,000" since=2015
+```
+
 When the site was redesigned and there's no clear match, it says so instead of guessing. It works only
 for pages that [Common Crawl](https://commoncrawl.org) or the [Wayback Machine](https://web.archive.org)
 kept. [Wayback-Element-Tracker](https://github.com/Matteo-MDG/Wayback-Element-Tracker) already reads one spot on a page across
@@ -178,12 +182,14 @@ at once and pick by number or time.
 
 ## Borrowed
 
-Open source tools by other people, all MIT licensed. [BORROWED.md](BORROWED.md) credits every author.
+Open source tools by other people, each under a licence that lets anyone use it for anything, such as MIT
+or Apache 2.0. [BORROWED.md](BORROWED.md) credits every author. 225 of them are command-line programs, such
+as Prettier, DuckDB, Pandoc and Mermaid. The rest are MCP servers.
 
 <table>
-<tr><td align="center" width="180"><a href="BORROWED.md#documents"><img src="brand/objects/page.svg" width="110" alt=""><br>Documents</a><br>15</td><td align="center" width="180"><a href="BORROWED.md#search-and-reading"><img src="brand/objects/glass.svg" width="110" alt=""><br>Search and reading</a><br>20</td><td align="center" width="180"><a href="BORROWED.md#developer-docs"><img src="brand/objects/book.svg" width="110" alt=""><br>Developer docs</a><br>26</td><td align="center" width="180"><a href="BORROWED.md#databases"><img src="brand/objects/tin.svg" width="110" alt=""><br>Databases</a><br>19</td><td align="center" width="180"><a href="BORROWED.md#browsers-and-testing"><img src="brand/objects/flask.svg" width="110" alt=""><br>Browsers and testing</a><br>23</td></tr>
-<tr><td align="center" width="180"><a href="BORROWED.md#design-and-media"><img src="brand/objects/pencil.svg" width="110" alt=""><br>Design and media</a><br>32</td><td align="center" width="180"><a href="BORROWED.md#image-video-and-voice-models"><img src="brand/objects/camera.svg" width="110" alt=""><br>Image, video and voice models</a><br>9</td><td align="center" width="180"><a href="BORROWED.md#games-and-3d"><img src="brand/objects/die.svg" width="110" alt=""><br>Games and 3D</a><br>8</td><td align="center" width="180"><a href="BORROWED.md#code-and-builds"><img src="brand/objects/hammer.svg" width="110" alt=""><br>Code and builds</a><br>27</td><td align="center" width="180"><a href="BORROWED.md#cloud-and-servers"><img src="brand/objects/cloud.svg" width="110" alt=""><br>Cloud and servers</a><br>31</td></tr>
-<tr><td align="center" width="180"><a href="BORROWED.md#office-and-notes"><img src="brand/objects/clip.svg" width="110" alt=""><br>Office and notes</a><br>39</td><td align="center" width="180"><a href="BORROWED.md#websites-and-shops"><img src="brand/objects/shop.svg" width="110" alt=""><br>Websites and shops</a><br>24</td><td align="center" width="180"><a href="BORROWED.md#public-data"><img src="brand/objects/globe.svg" width="110" alt=""><br>Public data</a><br>40</td></tr>
+<tr><td align="center" width="180"><a href="BORROWED.md#documents"><img src="brand/objects/page.svg" width="110" alt=""><br>Documents</a><br>51</td><td align="center" width="180"><a href="BORROWED.md#search-and-reading"><img src="brand/objects/glass.svg" width="110" alt=""><br>Search and reading</a><br>32</td><td align="center" width="180"><a href="BORROWED.md#developer-docs"><img src="brand/objects/book.svg" width="110" alt=""><br>Developer docs</a><br>35</td><td align="center" width="180"><a href="BORROWED.md#databases"><img src="brand/objects/tin.svg" width="110" alt=""><br>Databases</a><br>39</td><td align="center" width="180"><a href="BORROWED.md#browsers-and-testing"><img src="brand/objects/flask.svg" width="110" alt=""><br>Browsers and testing</a><br>49</td></tr>
+<tr><td align="center" width="180"><a href="BORROWED.md#design-and-media"><img src="brand/objects/pencil.svg" width="110" alt=""><br>Design and media</a><br>70</td><td align="center" width="180"><a href="BORROWED.md#image-video-and-voice-models"><img src="brand/objects/camera.svg" width="110" alt=""><br>Image, video and voice models</a><br>17</td><td align="center" width="180"><a href="BORROWED.md#games-and-3d"><img src="brand/objects/die.svg" width="110" alt=""><br>Games and 3D</a><br>20</td><td align="center" width="180"><a href="BORROWED.md#code-and-builds"><img src="brand/objects/hammer.svg" width="110" alt=""><br>Code and builds</a><br>130</td><td align="center" width="180"><a href="BORROWED.md#cloud-and-servers"><img src="brand/objects/cloud.svg" width="110" alt=""><br>Cloud and servers</a><br>76</td></tr>
+<tr><td align="center" width="180"><a href="BORROWED.md#office-and-notes"><img src="brand/objects/clip.svg" width="110" alt=""><br>Office and notes</a><br>68</td><td align="center" width="180"><a href="BORROWED.md#websites-and-shops"><img src="brand/objects/shop.svg" width="110" alt=""><br>Websites and shops</a><br>46</td><td align="center" width="180"><a href="BORROWED.md#public-data"><img src="brand/objects/globe.svg" width="110" alt=""><br>Public data</a><br>59</td><td align="center" width="180"><a href="BORROWED.md#science-and-maps"><img src="brand/objects/compass.svg" width="110" alt=""><br>Science and maps</a><br>40</td><td align="center" width="180"><a href="BORROWED.md#words-and-languages"><img src="brand/objects/type.svg" width="110" alt=""><br>Words and languages</a><br>16</td></tr>
 </table>
 
 **What happens when your agent borrows one**
@@ -192,13 +198,19 @@ Open source tools by other people, all MIT licensed. [BORROWED.md](BORROWED.md) 
 2. You're asked whether to allow it. If your app can't show the question, your agent gives you the
    command to run instead: `resourceful add NAME`.
 3. Resourceful downloads the exact release we listed, from npm or PyPI, and checks it against the
-   listed checksum. Install scripts are switched off.
-4. It starts, does the job, and stays warm for the next call.
+   listed checksum. Install scripts are switched off. Tools from npm need Node.js on your computer.
+4. An MCP server starts, does the job, and stays warm for the next call. A command-line program runs
+   once, without a shell, and your agent gets what it printed and the files it made:
+
+```bash
+uvx --from git+https://github.com/rayhankhilji/resourceful resourceful use svgo args="/path/to/logo.svg -o small.svg"
+```
 
 **What to know before you say yes.** We chose these by reading what their authors publish. We haven't
-tested them all or reviewed their code. A borrowed tool is only passed the settings it asks for, but it
-runs on your computer and can read your files, like any program you install. Some connect to a service
-where you need an account. Your yes covers one release, so you're asked again when we list a newer one.
+tested them all or reviewed their code. A borrowed tool is only passed the settings it asks for, and where
+we know its switch for reporting usage to its makers, we turn that off. But it runs on your computer and
+can read your files, like any program you install. Some connect to a service where you need an account.
+Your yes covers one release, so you're asked again when we list a newer one.
 
 To delete one, run `resourceful remove NAME`.
 

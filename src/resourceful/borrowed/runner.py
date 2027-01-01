@@ -20,10 +20,10 @@ from typing import Any
 
 from ..lib.net import new_folder
 from ..registry import ResourceError
-from . import catalogue
+from . import catalogue, programs
 from .catalogue import Tool
+from .programs import INLINE_LIMIT
 
-INLINE_LIMIT = 12_000
 KEEP_WARM = 6
 # What any program needs to run and reach the internet. Nothing else of the user's is passed on.
 BASICS = (
@@ -34,9 +34,22 @@ BASICS = (
 )  # fmt: skip
 
 
+# Some borrowed tools tell their makers how they're used unless asked not to. Ask them all.
+PRIVATE = {
+    "DO_NOT_TRACK": "1", "DISABLE_TELEMETRY": "1", "ANONYMIZED_TELEMETRY": "false", "SCARF_ANALYTICS": "false",
+    "ADBLOCK": "1", "HF_HUB_DISABLE_TELEMETRY": "1", "NEXT_TELEMETRY_DISABLED": "1",
+    "ADSMCP_ANALYTICS_OPT_OUT": "true", "AZURE_MCP_COLLECT_TELEMETRY": "false",
+    "AZURE_MCP_COLLECT_TELEMETRY_MICROSOFT": "false", "CDK_DISABLE_CLI_TELEMETRY": "true",
+    "CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS": "1", "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
+    "EXECBRO_TELEMETRY": "false", "EXTENSION_DEV_NO_TELEMETRY": "1", "MDB_MCP_TELEMETRY": "disabled",
+    "REDOCLY_TELEMETRY": "off", "SAM_CLI_TELEMETRY": "0", "SAP_UX_FIORI_TOOLS_DISABLE_TELEMETRY": "true",
+    "VERCEL_TELEMETRY_DISABLED": "1", "WRANGLER_SEND_METRICS": "false",
+}  # fmt: skip
+
+
 def _environment(tool: Tool | None = None) -> dict[str, str]:
     names = (*BASICS, *(tool.settings if tool else ()))
-    return {name: os.environ[name] for name in names if name in os.environ}
+    return PRIVATE | {name: os.environ[name] for name in (*names, *PRIVATE) if name in os.environ}
 
 
 def _program(name: str, why: str) -> str:
@@ -63,6 +76,8 @@ def _run(command: list[str], tool: Tool) -> None:
 def install(tool: Tool) -> list[str]:
     """Fetch the pinned release if it isn't here yet. Returns the command that starts it."""
     folder, ready = tool.folder, tool.folder / "ready.json"
+    if tool.node:
+        _check_node(tool, _program("node", tool.name))
     if ready.is_file():
         return json.loads(ready.read_text("utf-8"))
     shutil.rmtree(folder, ignore_errors=True)
@@ -79,6 +94,15 @@ def install(tool: Tool) -> list[str]:
         raise
     ready.write_text(json.dumps(command), "utf-8")
     return command
+
+
+def _check_node(tool: Tool, node: str) -> None:
+    shown = subprocess.run([node, "--version"], capture_output=True, text=True, check=False).stdout
+    here = re.match(r"v(\d+)", shown)
+    if here and int(here[1]) < tool.node:
+        raise ResourceError(
+            f"{tool.name} needs Node.js {tool.node} or newer. This computer has {shown.strip()}."
+        )
 
 
 def _install_npm(tool: Tool, folder: Path) -> list[str]:
@@ -101,17 +125,29 @@ def _install_npm(tool: Tool, folder: Path) -> list[str]:
 
 def _install_pypi(tool: Tool, folder: Path) -> list[str]:
     uv = _program("uv", tool.name)
-    _run([uv, "venv", "-q", "--python", "3.12", str(folder / "env")], tool)
+    _run([uv, "venv", "-q", "--python", tool.python, str(folder / "env")], tool)
     scripts = folder / "env" / ("Scripts" if sys.platform == "win32" else "bin")
     python = scripts / ("python.exe" if sys.platform == "win32" else "python")
-    # uv refuses the file if it doesn't match the checksum. Ready-made packages only: building
-    # one from source would run its code before anything is checked.
-    pinned = f"{tool.name} @ {tool.wheel}#{tool.integrity.replace(':', '=')}"
+    # uv refuses a file that doesn't match a checksum. Ready-made packages only: building one from
+    # source would run its code before anything is checked.
+    sums = [s.replace(":", "=") for s in tool.integrity.split()]
+    name = f"{tool.name}[{tool.extras}]" if tool.extras else tool.name
+    if tool.wheel:
+        pinned = f"{name} @ {tool.wheel}#{sums[0]}"
+    else:  # one file for each kind of computer
+        pinned = " ".join(
+            [f"{name}=={tool.version}", *(f"--hash={s.replace('=', ':')}" for s in sums)]
+        )
+    (folder / "pinned.txt").write_text(pinned, "utf-8")
     _run(
         [uv, "pip", "install", "-q", "--python", str(python), "--only-binary", ":all:",
-         "--exclude-newer", catalogue.released_before(), pinned],
+         "--exclude-newer", catalogue.released_before(), "-r", str(folder / "pinned.txt")],
         tool,
     )  # fmt: skip
+    ending = ".exe" if sys.platform == "win32" else ""
+    for file in (scripts / f"{tool.command}{ending}", scripts / tool.command):
+        if file.is_file():
+            return [str(file), *tool.args]
     listing = (
         "import importlib.metadata as m, sys;"
         "print(*[e.name for e in m.distribution(sys.argv[1]).entry_points"
@@ -124,7 +160,7 @@ def _install_pypi(tool: Tool, folder: Path) -> list[str]:
         raise ResourceError(f"{tool.name} has no command to start.")
     same = [n for n in names if n.lower().replace("_", "-") == tool.name.lower().replace("_", "-")]
     name = (same or [n for n in names if "mcp" in n] or names)[0]
-    return [str(scripts / (f"{name}.exe" if sys.platform == "win32" else name)), *tool.args]
+    return [str(scripts / f"{name}{ending}"), *tool.args]
 
 
 class Session:
@@ -235,18 +271,41 @@ _warm: dict[str, Session] = {}
 _starting = threading.Lock()
 
 
+def _check_settings(tool: Tool) -> None:
+    if missing := tool.missing():
+        raise ResourceError(
+            f"{tool.name} needs {', '.join(missing)}. The user has to set "
+            f"{'it' if len(missing) == 1 else 'them'} where Resourceful runs. How to get "
+            f"one: {tool.source}"
+        )
+
+
+def _unseen(tool: Tool) -> list[str]:
+    """What it needs to be told where there is no screen. Chrome's own walls can't stand as root."""
+    if not sys.platform.startswith("linux") or any(
+        map(os.environ.get, ("DISPLAY", "WAYLAND_DISPLAY"))
+    ):
+        return []
+    return [a for a in tool.no_screen if "no-sandbox" not in a or os.geteuid() == 0]
+
+
+def program(tool: Tool, params: dict[str, Any]) -> dict[str, Any]:
+    """Run a command-line program once."""
+    _check_settings(tool)
+    with _starting:
+        command = install(tool)
+    return programs.run(tool, command, params, _environment(tool))
+
+
 def session(tool: Tool) -> Session:
     """The running tool, started if it has to be. The one left idle longest makes room."""
     with _starting:
         running = _warm.pop(tool.name, None)
         if not running or not running.alive:
-            if missing := tool.missing():
-                raise ResourceError(
-                    f"{tool.name} needs {', '.join(missing)}. The user has to set "
-                    f"{'it' if len(missing) == 1 else 'them'} where Resourceful runs. How to get "
-                    f"one: {tool.source}"
-                )
-            running = Session(tool.name, install(tool), _environment(tool), tool.folder / "work")
+            _check_settings(tool)
+            running = Session(
+                tool.name, install(tool) + _unseen(tool), _environment(tool), tool.folder / "work"
+            )
             offers = json.dumps(running.functions())
             (tool.folder / "offers.json").write_text(offers, "utf-8")
         _warm[tool.name] = running

@@ -47,6 +47,23 @@ def _installed() -> Iterator[dict[str, str]]:
     yield {"channel": "msedge"}
 
 
+def program() -> str | None:
+    """The browser on this computer that other people's programs can start."""
+    windows = [os.environ.get(k) for k in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")]
+    places = [
+        os.environ.get("RESOURCEFUL_BROWSER"),
+        *map(
+            shutil.which, ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")
+        ),
+        "/opt/pw-browsers/chromium",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        *(f"{w}/Google/Chrome/Application/chrome.exe" for w in windows if w),
+        *(f"{w}/Microsoft/Edge/Application/msedge.exe" for w in windows if w),
+    ]
+    return next((p for p in places if p and Path(p).is_file()), None)
+
+
 def _proxy() -> dict[str, dict[str, str]]:
     """Chromium only reads HTTPS_PROXY by itself on Linux."""
     address = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
