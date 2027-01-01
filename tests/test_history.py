@@ -2,11 +2,13 @@
 
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from resourceful.learning.follow import follow, form, one_of_many
 from resourceful.learning.page import Page
 from resourceful.lib import archive
+from resourceful.registry import use
 
 OLD = "<body><h1>Widget</h1><p>Our product</p><table><tr><th>Price</th><td>{}</td></tr></table></body>"
 NEW = "<body><h1>Widget</h1><div class=buy><b>{}</b><small>per month</small></div><i>Free trial</i></body>"
@@ -93,3 +95,26 @@ def test_a_long_number_that_barely_moved_is_proof():
               copy("202201", old.format("6,924,137")), copy("202101", old.format("6,755,675"))]  # fmt: skip
     seen, _ = follow(None, "7,197,164", copies, lambda a, b: [])
     assert [(s.value, s.how) for s in seen[-2:]] == [("6,924,137", ""), ("6,755,675", "")]
+
+
+def test_once_an_archive_refuses_it_is_left_alone_and_the_rest_is_kept(monkeypatch, tmp_path):
+    monkeypatch.setenv("RESOURCEFUL_HOME", str(tmp_path))
+    monkeypatch.setattr(archive, "PAUSE", 0)
+    asked = []
+
+    def fetch(http, url, *_, headers, **__):
+        asked.append(url)
+        if len(asked) > 1:
+            request = httpx.Request("GET", url)
+            raise httpx.HTTPStatusError("", request=request, response=httpx.Response(403))
+        return SimpleNamespace(content=OLD.format("$9.00").encode())
+
+    monkeypatch.setattr(archive, "fetch", fetch)
+    monkeypatch.setattr(archive.Archives, "copies", lambda self, url, since, until, count: ([
+        archive.Copy(f"{y}0101000000", "x", lambda y=y: self._part(f"{y}", 0, 9))
+        for y in (2024, 2023, 2022)
+    ], "Common Crawl"))  # fmt: skip
+    result = use("value_history", {"url": "https://shop.test/widget", "value": "$9.00"})
+    assert [h["date"] for h in result["history"]] == ["2024-01-01"]
+    assert "Run the same call again" in result["incomplete"]
+    assert len(asked) == 2

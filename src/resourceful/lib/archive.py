@@ -30,6 +30,10 @@ from .robots import CRAWLER
 CRAWL = "https://data.commoncrawl.org/"
 CONTENTS = Path(__file__).parents[1] / "words/crawls.bin"
 PAUSE = 0.7
+NO_MORE = (
+    "Neither archive is answering now: the Wayback Machine had nothing or refused, and Common Crawl "
+    "limits how much one network may read. Try again in a few hours. What was already read is kept."
+)
 MARK = 1 << 16
 
 
@@ -52,6 +56,7 @@ class Archives:
     def __init__(self) -> None:
         self.http = client(timeout=40, headers={"User-Agent": CRAWLER})
         self._last = 0.0
+        self.refused = False  # Once told no, it stops asking.
 
     def _wait(self, pause: float) -> None:
         time.sleep(max(0, self._last + pause - time.monotonic()))
@@ -92,15 +97,17 @@ class Archives:
         kept = home() / "archive" / name
         if kept.is_file():
             return kept.read_bytes()  # The past doesn't change, so never ask twice.
+        if self.refused:
+            raise Blocked(NO_MORE)
         self._wait(PAUSE)
         try:
             got = fetch(self.http, CRAWL + path, 30_000_000, 2,
                         headers={"Range": f"bytes={start}-{end - 1}"})  # fmt: skip
         except httpx.HTTPStatusError as e:
-            code = e.response.status_code
-            raise Blocked(
-                f"Common Crawl refused (HTTP {code}). It limits how much one network may read. Try again in a few hours."
-            ) from None
+            if e.response.status_code == 404:
+                raise ResourceError("Common Crawl no longer has this copy.") from None
+            self.refused = True
+            raise Blocked(NO_MORE) from None
         kept.parent.mkdir(parents=True, exist_ok=True)
         new = kept.with_suffix(f".{os.getpid()}")
         new.write_bytes(got.content)

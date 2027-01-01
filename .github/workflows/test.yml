@@ -26,6 +26,9 @@ jobs:
       - run: pipx install uv
       - run: uv run ruff check .
       - run: uv run ruff format --check .
+      # The safety tests need a second address. Linux and Windows have all of 127.x.x.x, a Mac has one.
+      - run: sudo ifconfig lo0 alias 127.0.0.2
+        if: runner.os == 'macOS'
       - run: uv run pytest -q
       # The same clean install a user gets, with the newest version of everything.
       - run: uvx --from . resourceful find logo
