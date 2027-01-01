@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import os
 import socket
 import threading
 import time
@@ -731,7 +732,8 @@ def test_links_left_where_files_are_written_are_not_followed(tmp_path):
         file.symlink_to(precious)
         net.write(file, b"{}")
         assert not file.is_symlink()
-        assert file.stat().st_mode & 0o777 == 0o600
+        if os.name != "nt":  # Windows keeps a user's files private by folder, not with these bits.
+            assert file.stat().st_mode & 0o777 == 0o600
         assert len([x for x in file.parent.iterdir() if x.name.startswith(".new")]) == 0
     assert precious.read_text() == "mine"
 

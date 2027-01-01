@@ -37,12 +37,27 @@ def _table(rows: list[list[str]]) -> str:
     return "\n".join(lines)
 
 
+RAISED = re.compile(r"(?<=[\w)])[-−–+]?\d")
+
+
+def _pdf_page(page: Any) -> str:
+    """The text of a page, with 10²⁰ as 10^20 and not as 1020."""
+    text = page.get_text_range()
+    if page.count_chars() == len(text):  # Otherwise places in the text aren't places on the page.
+        for at in reversed([m.start() for m in RAISED.finditer(text)]):
+            _, low, _, high = page.get_charbox(at - 1)
+            _, base, _, top = page.get_charbox(at + (not text[at].isdigit()))
+            if top - base < 0.85 * (high - low) and base > low + 0.25 * (high - low) and top > high:
+                text = f"{text[:at]}^{text[at:]}"
+    return text.replace("\ufffe\r\n", "").replace("\ufffe", "").replace("\r\n", "\n")
+
+
 def _pdf(data: bytes) -> str:
     try:
         document = pdfium.PdfDocument(data)
     except pdfium.PdfiumError as e:
         raise ResourceError(f"This PDF can't be opened: {e}") from None
-    pages = [page.get_textpage().get_text_range().replace("\r\n", "\n") for page in document]
+    pages = [_pdf_page(page.get_textpage()) for page in document]
     if not "".join(pages).strip():
         raise ResourceError(
             f"This PDF is {len(pages)} pages of pictures with no text in it, probably a scan."

@@ -279,9 +279,15 @@ def use(name: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
     try:
         valid = found.params(**(params or {}))
     except ValidationError as e:
-        problems = "; ".join(
-            f"{'.'.join(map(str, err['loc'])) or 'params'}: {err['msg']}" for err in e.errors()
-        )
+        said = []
+        for err in e.errors():
+            first, *deeper = err["loc"] or ("params",)
+            if deeper and err["type"] in ("dict_type", "list_type"):
+                about = found.params.model_fields[first].description
+                said.append(f"{first}: this needs JSON. {about}")
+            else:
+                said.append(f"{'.'.join(map(str, (first, *deeper)))}: {err['msg']}")
+        problems = "; ".join(dict.fromkeys(said))
         accepted = ", ".join(found.params.model_fields)
         raise ResourceError(f"{name}: {problems}. Accepted params: {accepted}") from None
 

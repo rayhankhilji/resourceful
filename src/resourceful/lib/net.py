@@ -4,6 +4,7 @@ import contextlib
 import ipaddress
 import os
 import queue
+import random
 import re
 import selectors
 import socket
@@ -163,6 +164,18 @@ def fetch_page(http: httpx.Client, url: str, attempts: int = 3, **kwargs) -> htt
         raise ResourceError(f"Could not load {url}: {why}".strip()) from None
 
 
+def _replace(new: str, file: Path) -> None:
+    """Windows refuses for a moment while another program has the old file open."""
+    for wait in (0.01, 0.03, 0.1, 0.3, 1):
+        try:
+            return os.replace(new, file)
+        except PermissionError:
+            if os.name != "nt":
+                raise
+            time.sleep(wait * (1 + random.random()))
+    os.replace(new, file)
+
+
 def write(file: Path, data: bytes, over: bool = True) -> None:
     """All of it or nothing, for the user's eyes only, and never through a link left in its place.
 
@@ -180,7 +193,7 @@ def write(file: Path, data: bytes, over: bool = True) -> None:
                 return None
             except OSError:
                 pass  # Some disks have no links, and then the last one wins after all.
-        os.replace(new, file)
+        _replace(new, file)
     finally:
         Path(new).unlink(missing_ok=True)
 

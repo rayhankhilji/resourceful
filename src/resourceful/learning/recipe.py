@@ -326,11 +326,11 @@ def _open(file: Path) -> Recipe | None:
         return None
     if not file.is_file() or about.st_size > LARGEST:
         return None
-    return _read(file, about.st_mtime_ns, _key())
+    return _read(file, (about.st_mtime_ns, about.st_size, about.st_ino), _key())
 
 
 @functools.lru_cache(maxsize=2000)
-def _read(file: Path, changed: int, key: bytes) -> Recipe | None:
+def _read(file: Path, changed: tuple[int, ...], key: bytes) -> Recipe | None:
     try:
         raw = json.loads(file.read_bytes())
         recipe = replace(parse(raw), name=file.stem)

@@ -74,8 +74,8 @@ same things from every page like it, with no AI involved.
 
 From the command line, put the same JSON in quotes after `resourceful use learn_site --json`.
 
-- **It tests itself first.** It tries the new tool on other pages of the site and shows your agent what
-  it read.
+- **It tests itself first.** It tries the new tool on up to four other pages of the site, if it finds
+  any, and shows your agent what it read.
 - **It says when it isn't sure.** It reads the label next to a value, not just its position. If the
   label is missing or two ways of reading disagree, the value is marked unsure or left empty.
 - **It mends itself.** It remembers a few right answers. When the site is redesigned, it looks for them
@@ -134,7 +134,7 @@ at once and pick by number or time.
 
 | Tool | What it does |
 |---|---|
-| `watch_video` | See any video as labelled frames in one picture, and read what is said. Works on screen recordings too |
+| `watch_video` | See any video as labelled frames in one picture, and read what is said. Works on screen recordings too. Keeps the video file |
 | `search_videos` | Find the moment something is said across many videos, a playlist or a channel, with the time and a link to it |
 | `video_transcript` | What is said in any video, podcast or audio file. Uses captions, or listens if there are none |
 | `download_video` | Video or audio from YouTube, X, TikTok, Instagram, Twitch, SoundCloud, Streamable and many more. Reddit and Vimeo need a login |
@@ -158,7 +158,7 @@ at once and pick by number or time.
 | `web_search` | Search the web and read the top pages in the same step |
 | `read_page` | Any page as clean Markdown, including pages that need JavaScript |
 | `read_site` | A whole site, such as someone's docs, as a folder of Markdown |
-| `read_document` | PDF, Word, PowerPoint, Excel and EPUB files as Markdown |
+| `read_document` | Text of PDF, Word, PowerPoint, Excel and EPUB files, as Markdown. Tables in PDFs come out as loose lines |
 | `screenshot_page` | See any page, on desktop or phone, light or dark |
 | `old_page` | A page as it was in the past, or one that was deleted |
 
@@ -300,7 +300,7 @@ The bar for adding one: **an agent with a shell and a browser can't easily do it
 that says what to do next.
 
 ```bash
-uv run pytest                          # offline tests
+uv run pytest                          # offline tests; on a Mac, first: sudo ifconfig lo0 alias 127.0.0.2
 uv run resourceful check my_resource   # against the real website
 ```
 

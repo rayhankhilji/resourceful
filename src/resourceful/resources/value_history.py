@@ -14,6 +14,12 @@ if TYPE_CHECKING:
     from ..lib.archive import Copy
 
 
+CUT_OFF = (
+    "The archive stopped answering partway, so some dates are missing. Run the same call again in a "
+    "few hours to fill them in. What was already read is kept."
+)
+
+
 def _day(stamp: str) -> str:
     return f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}"
 
@@ -62,7 +68,10 @@ def value_history(
         raise ResourceError(f"No public archive has copies of {url} from then.")
 
     def between(newer: str, older: str) -> list[Old]:
-        extra, _ = archives.copies(url, older, newer, 4)
+        try:
+            extra, _ = archives.copies(url, older, newer, 4)
+        except ResourceError:
+            return []
         return [Old(c) for c in extra if older < c.when < newer]
 
     old = [Old(c) for c in found]
@@ -92,6 +101,7 @@ def value_history(
         "redesigns": [_day(b) for b in sorted(breaks)],
         "source": source,
         "newest_copy": found[0].link,
+        **({"incomplete": CUT_OFF} if archives.refused else {}),
     }
 
 

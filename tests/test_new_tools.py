@@ -79,6 +79,20 @@ def test_files_that_are_not_documents_are_explained(data, says):
         convert(data)
 
 
+def test_a_raised_number_in_a_pdf_is_not_glued_to_the_one_before():
+    """10 to the power of 20 must not come out as 1020."""
+    draw = b"BT /F 12 Tf 50 100 Td (Cost 10) Tj /F 8 Tf 5 Ts (20) Tj /F 12 Tf 0 Ts ( in 2024) Tj ET"
+    parts = [
+        b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>",
+        b"<</Length %d>>stream\n%s\nendstream" % (len(draw), draw),
+        b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    ]  # fmt: skip
+    body = b"".join(b"%d 0 obj%sendobj\n" % (i, p) for i, p in enumerate(parts, 1))
+    data = b"%PDF-1.4\n" + body + b"trailer<</Root 1 0 R/Size 6>>\n%%EOF"
+    assert "Cost 10^20 in 2024" in convert(data)[1]
+
+
 def test_a_document_is_read_from_disk_and_saved(tmp_path):
     file = tmp_path / "talk.pptx"
     slide = f"<s {A}><a:p><a:r><a:t>Hello</a:t></a:r></a:p></s>"
