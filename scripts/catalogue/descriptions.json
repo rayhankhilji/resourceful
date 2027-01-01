@@ -518,7 +518,7 @@
  "obsidian-mcp": "Read, search and edit Obsidian notes safely.",
  "octocode-mcp": "Research code across GitHub: find, read and compare how projects do things.",
  "officeparser": "Convert between Word, PowerPoint, Excel, OpenDocument, EPUB, Markdown and more, or pull out the text.",
- "oletools": "Show the macros hidden in Word, Excel and PowerPoint files and flag suspicious ones.",
+ "oletools": "Show the macros hidden in Word, Excel and PowerPoint files and flag suspicious ones. Not on Windows.",
  "open-meteo-mcp-server": "Get weather forecasts and history from Open-Meteo, with no API key.",
  "openapi-python-client": "Write a typed Python client for a web API from its OpenAPI description.",
  "opensearch-mcp-server-py": "Search indexes, check mappings and look after shards in an OpenSearch cluster.",

@@ -473,7 +473,7 @@ Made one of these and want it changed or taken out? Open an issue.
 | [mkdocs](https://github.com/mkdocs/mkdocs) | Build a documentation website from a folder of Markdown files. | Tom Christie | BSD-3-Clause | 1.6.1 |
 | [nbconvert](https://jupyter.org) | Turn Jupyter notebooks into web pages, Markdown or plain scripts. | Jupyter Development Team | BSD-3-Clause | 7.18.0 |
 | [officeparser](https://github.com/harshankur/officeParser) | Convert between Word, PowerPoint, Excel, OpenDocument, EPUB, Markdown and more, or pull out the text. | Harsh Ankur | MIT | 8.9.1 |
-| [oletools](https://github.com/decalage2/oletools) | Show the macros hidden in Word, Excel and PowerPoint files and flag suspicious ones. | Philippe Lagadec | BSD-3-Clause | 0.60.2 |
+| [oletools](https://github.com/decalage2/oletools) | Show the macros hidden in Word, Excel and PowerPoint files and flag suspicious ones. Not on Windows. | Philippe Lagadec | BSD-3-Clause | 0.60.2 |
 | [pdf2json](https://github.com/modesty/pdf2json) | Read a PDF's form fields, and where each piece of text sits, as JSON. | Modesty Zhang | Apache-2.0 | 4.1.1 |
 | [pdfplumber](https://github.com/jsvine/pdfplumber) | List every word, line and box in a PDF with its exact position, as CSV or JSON. | Jeremy Singer-Vine | MIT | 0.11.11 |
 | [pypandoc-binary](https://github.com/JessicaTegner/pypandoc) | Convert documents between Markdown, Word, HTML, EPUB, LaTeX and dozens more, with Pandoc built in. | Juho Vepsäläinen | MIT | 1.17 |
